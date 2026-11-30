@@ -261,7 +261,7 @@ public static partial class PlotterService
     }
 
     /** RunPlot：调用 PlotEngine 输出到 PDF 文件或直接发往实体打印机。 */
-    private static void RunPlot(PlotInfo info, string documentName, string? outputPath, string sheetName, bool plotToFile)
+    private static void RunPlot(PlotInfo info, string documentName, string? outputPath, string sheetName, bool plotToFile = true)
     {
         using var engine = PlotFactory.CreatePublishEngine();
         // 批打窗自己显示进度与「停止」时，不再弹出引擎进度框，避免把宿主窗盖住/挤到后面。

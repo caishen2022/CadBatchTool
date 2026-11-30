@@ -409,7 +409,9 @@ public sealed partial class RectangleBatchPlotForm : Window
 
     private void ApplyOutputModeUi()
     {
-        _pdfSection.Visibility = IsPhysicalPrinterMode ? Visibility.Collapsed : Visibility.Visible;
+        _pdfSection.Visibility = IsPhysicalPrinterMode
+            ? System.Windows.Visibility.Collapsed
+            : System.Windows.Visibility.Visible;
         _printButton.Content = _isPrinting
             ? "停止打印"
             : (IsPhysicalPrinterMode ? "直接打印" : "开始出 PDF");
@@ -419,7 +421,9 @@ public sealed partial class RectangleBatchPlotForm : Window
     private void ApplyScaleModeUi()
     {
         var fit = IsFitToPaperMode;
-        _fitPaperPanel.Visibility = fit ? Visibility.Visible : Visibility.Collapsed;
+        _fitPaperPanel.Visibility = fit
+            ? System.Windows.Visibility.Visible
+            : System.Windows.Visibility.Collapsed;
         _leaveMarginCheck.IsEnabled = !fit;
         _marginCombo.IsEnabled = !fit && _leaveMarginCheck.IsChecked == true;
         RefreshRowPaperDisplay();
@@ -1363,28 +1367,20 @@ public sealed partial class RectangleBatchPlotForm : Window
             using (var progress = BatchPrintProgressSession.Start(this, jobs.Count, () => _printCts?.Cancel()))
             {
                 var doneCount = 0;
-                BatchPlotHostProgress.SuppressEnginePlotDialog = true;
-                try
-                {
-                    results = PlotterService.PlotMany(
-                        jobs,
-                        deviceName,
-                        styleSheet,
-                        _document,
-                        _settings,
-                        beforeJob: job =>
-                        {
-                            doneCount++;
-                            var label = string.IsNullOrWhiteSpace(job.DisplayOutputFileName) ? job.DrawingNumber : job.DisplayOutputFileName;
-                            progress.Report(doneCount - 1, jobs.Count, $"正在打印 ({doneCount}/{jobs.Count}): {label}");
-                        },
-                        cancellationToken: _printCts.Token,
-                        plotToFile: plotToFile);
-                }
-                finally
-                {
-                    BatchPlotHostProgress.SuppressEnginePlotDialog = false;
-                }
+                results = PlotterService.PlotMany(
+                    jobs,
+                    deviceName,
+                    styleSheet,
+                    _document,
+                    _settings,
+                    beforeJob: job =>
+                    {
+                        doneCount++;
+                        var label = string.IsNullOrWhiteSpace(job.DisplayOutputFileName) ? job.DrawingNumber : job.DisplayOutputFileName;
+                        progress.Report(doneCount - 1, jobs.Count, $"正在打印 ({doneCount}/{jobs.Count}): {label}");
+                    },
+                    cancellationToken: _printCts.Token,
+                    plotToFile: plotToFile);
 
                 var succeeded = results.Where(r => r.Succeeded).ToList();
                 var failed = results.Where(r => !r.Succeeded).ToList();
@@ -1398,6 +1394,7 @@ public sealed partial class RectangleBatchPlotForm : Window
                     var targetMergePath = FileNameSanitizer.MakeUnique(
                         outDir,
                         dwgStem + "_合并",
+                        reservedPaths: null,
                         avoidExistingFile: true,
                         extension: ".pdf",
                         createDirectory: false);
