@@ -78,6 +78,9 @@ public sealed class AppSettings
     /// <summary>长度与闭合面积统计（BSTAT）配置。</summary>
     public LengthAreaStatOptions LengthAreaStat { get; set; } = new();
 
+    /// <summary>图纸 DWG → DXF → DWG 自动清洗（BCLEAN）配置。</summary>
+    public DwgCleanOptions DwgClean { get; set; } = new();
+
     public List<double> CustomScales { get; set; } = new();
     public List<double> RemovedBuiltInScales { get; set; } = new();
     public Dictionary<string, string> CommandAliases { get; set; } = new();
@@ -202,6 +205,9 @@ public static class AppSettingsStore
 
         settings.LengthAreaStat ??= new LengthAreaStatOptions();
         settings.LengthAreaStat.Normalize();
+
+        settings.DwgClean ??= new DwgCleanOptions();
+        settings.DwgClean.Normalize();
 
         settings.CommandAliases = CommandAliasManager.NormalizeAliases(settings.CommandAliases);
         settings.RemovedBuiltInScales = NormalizeRemovedBuiltInScales(settings.RemovedBuiltInScales);

@@ -180,6 +180,73 @@ public sealed class LengthAreaStatOptions
     }
 }
 
+/// <summary>图纸清洗（BCLEAN）输出保存方式。</summary>
+public enum DwgCleanOutputMode
+{
+    /// <summary>默认：在原文件夹加后缀另存（如 A.dwg -> A_clean.dwg），原图不动。</summary>
+    SuffixInSourceFolder = 0,
+    /// <summary>覆盖原图（覆盖前自动备份原图到同级 Backup 子文件夹）。</summary>
+    OverwriteWithBackup = 1,
+    /// <summary>另存到指定文件夹。</summary>
+    CustomDirectory = 2
+}
+
+/// <summary>图纸清洗（BCLEAN）目标 DWG 保存版本。</summary>
+public enum DwgCleanTargetVersion
+{
+    /// <summary>AutoCAD 2004 DWG (AC1800) —— 默认，兼容 2004–2024。</summary>
+    AutoCad2004 = 0,
+    /// <summary>AutoCAD 2007 DWG (AC1021)。</summary>
+    AutoCad2007 = 1,
+    /// <summary>AutoCAD 2010 DWG (AC1024)。</summary>
+    AutoCad2010 = 2,
+    /// <summary>AutoCAD 2013 DWG (AC1027)。</summary>
+    AutoCad2013 = 3,
+    /// <summary>AutoCAD 2018 DWG (AC1032，低版本 CAD 自动回退为当前版本)。</summary>
+    AutoCad2018 = 4,
+    /// <summary>保持原图版本不变。</summary>
+    KeepOriginal = 5
+}
+
+/// <summary>图纸 DWG → DXF → DWG 自动清洗（BCLEAN）配置。</summary>
+public sealed class DwgCleanOptions
+{
+    public DwgCleanOutputMode OutputMode { get; set; } = DwgCleanOutputMode.SuffixInSourceFolder;
+    public string FileNameSuffix { get; set; } = "_clean";
+    public string CustomOutputDirectory { get; set; } = "";
+    public DwgCleanTargetVersion TargetVersion { get; set; } = DwgCleanTargetVersion.AutoCad2004;
+    public bool RunPurge { get; set; } = true;
+    public bool RunAudit { get; set; } = true;
+    public bool DeleteTempDxf { get; set; } = true;
+    public bool IncludeSubfolders { get; set; } = false;
+    public bool OpenCurrentOutputAfterClean { get; set; } = false;
+
+    public DwgCleanOptions Clone() => new()
+    {
+        OutputMode = OutputMode,
+        FileNameSuffix = FileNameSuffix ?? "_clean",
+        CustomOutputDirectory = CustomOutputDirectory ?? "",
+        TargetVersion = TargetVersion,
+        RunPurge = RunPurge,
+        RunAudit = RunAudit,
+        DeleteTempDxf = DeleteTempDxf,
+        IncludeSubfolders = IncludeSubfolders,
+        OpenCurrentOutputAfterClean = OpenCurrentOutputAfterClean
+    };
+
+    public void Normalize()
+    {
+        if (!Enum.IsDefined(typeof(DwgCleanOutputMode), OutputMode))
+            OutputMode = DwgCleanOutputMode.SuffixInSourceFolder;
+        if (!Enum.IsDefined(typeof(DwgCleanTargetVersion), TargetVersion))
+            TargetVersion = DwgCleanTargetVersion.AutoCad2004;
+        FileNameSuffix = (FileNameSuffix ?? "_clean").Trim();
+        if (OutputMode == DwgCleanOutputMode.SuffixInSourceFolder && FileNameSuffix.Length == 0)
+            FileNameSuffix = "_clean";
+        CustomOutputDirectory = (CustomOutputDirectory ?? "").Trim();
+    }
+}
+
 /// <summary>
 /// 统一编号规则配置（供 PDF 批量输出命名与图纸内逐点批量编号共用）。
 /// 支持自定义起始值、递增/递减、步长、补零位数、前缀与后缀。

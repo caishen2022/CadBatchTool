@@ -133,3 +133,37 @@ cbt_bstat_dlg : dialog {
     : button { key = "cancel"; label = "关闭"; width = 10; is_cancel = true; }
   }
 }
+
+cbt_bclean_dlg : dialog {
+  label = "图纸自动清洗 DWG -> DXF -> DWG (BCLEAN - AutoLISP)";
+  : boxed_column {
+    label = "清洗范围";
+    : popup_list { key = "scope"; label = "处理对象:"; width = 46; }
+    : row {
+      : edit_box { key = "srcdir"; label = "批量文件夹:"; edit_width = 38; }
+      : button { key = "browse_src"; label = "浏览..."; width = 10; }
+    }
+    : toggle { key = "subdirs"; label = "批量文件夹模式时包含子文件夹"; }
+  }
+
+  : boxed_column {
+    label = "保存方式与目标版本";
+    : popup_list { key = "outmode"; label = "保存方式:"; width = 46; }
+    : edit_box { key = "suffix"; label = "文件名后缀(默认 _clean):"; edit_width = 16; }
+    : row {
+      : edit_box { key = "outdir"; label = "指定输出目录:"; edit_width = 36; }
+      : button { key = "browse_out"; label = "浏览..."; width = 10; }
+    }
+    : popup_list { key = "ver"; label = "目标 DWG 版本:"; width = 46; }
+  }
+
+  : boxed_column {
+    label = "清洗流程选项";
+    : toggle { key = "purge"; label = "深度清理冗余对象 (Purge：未用块/图层/样式/RegApps)"; }
+    : toggle { key = "audit"; label = "核查并修复图纸错误 (Audit)"; }
+    : toggle { key = "del_dxf"; label = "完成后自动删除中间临时 DXF 文件"; }
+  }
+
+  spacer;
+  ok_cancel;
+}

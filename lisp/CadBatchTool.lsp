@@ -51,6 +51,17 @@
 (if (not *cbt-stat-height*)     (setq *cbt-stat-height*     3.0))
 (if (not *cbt-stat-with-lay*)   (setq *cbt-stat-with-lay*   0))
 
+(if (not *cbt-clean-scope*)     (setq *cbt-clean-scope*     0)) ; 0=当前图纸, 1=文件夹批量
+(if (not *cbt-clean-srcdir*)    (setq *cbt-clean-srcdir*    ""))
+(if (not *cbt-clean-subdirs*)   (setq *cbt-clean-subdirs*   0))
+(if (not *cbt-clean-outmode*)   (setq *cbt-clean-outmode*   0)) ; 0=原目录加后缀, 1=覆盖(先备份), 2=指定目录
+(if (not *cbt-clean-suffix*)    (setq *cbt-clean-suffix*    "_clean"))
+(if (not *cbt-clean-outdir*)    (setq *cbt-clean-outdir*    ""))
+(if (not *cbt-clean-ver*)       (setq *cbt-clean-ver*       0)) ; 0=2004, 1=2007, 2=2010, 3=2013, 4=2018
+(if (not *cbt-clean-purge*)     (setq *cbt-clean-purge*     1))
+(if (not *cbt-clean-audit*)     (setq *cbt-clean-audit*     1))
+(if (not *cbt-clean-deldxf*)    (setq *cbt-clean-deldxf*    1))
+
 ;;; ============================================================================
 ;;; 公共工具函数
 ;;; ============================================================================
@@ -231,6 +242,36 @@
           "    : button { key = \"write_dwg\"; label = \"Write to CAD\"; width = 14; is_default = true; }"
           "    : button { key = \"cancel\"; label = \"Close\"; width = 10; is_cancel = true; }"
           "  }"
+          "}"
+          "cbt_bclean_dlg : dialog {"
+          "  label = \"Drawing Clean DWG -> DXF -> DWG (BCLEAN)\";"
+          "  : boxed_column {"
+          "    label = \"Target Scope\";"
+          "    : popup_list { key = \"scope\"; label = \"Scope:\"; width = 46; }"
+          "    : row {"
+          "      : edit_box { key = \"srcdir\"; label = \"Batch Folder:\"; edit_width = 38; }"
+          "      : button { key = \"browse_src\"; label = \"Browse...\"; width = 10; }"
+          "    }"
+          "    : toggle { key = \"subdirs\"; label = \"Include Subfolders\"; }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"Output & Target Version\";"
+          "    : popup_list { key = \"outmode\"; label = \"Save Mode:\"; width = 46; }"
+          "    : edit_box { key = \"suffix\"; label = \"Suffix (default _clean):\"; edit_width = 16; }"
+          "    : row {"
+          "      : edit_box { key = \"outdir\"; label = \"Output Folder:\"; edit_width = 36; }"
+          "      : button { key = \"browse_out\"; label = \"Browse...\"; width = 10; }"
+          "    }"
+          "    : popup_list { key = \"ver\"; label = \"Target DWG:\"; width = 46; }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"Clean Options\";"
+          "    : toggle { key = \"purge\"; label = \"Deep Purge (unused blocks/layers/styles/RegApps)\"; }"
+          "    : toggle { key = \"audit\"; label = \"Audit & Fix Errors\"; }"
+          "    : toggle { key = \"del_dxf\"; label = \"Delete Temp DXF After Clean\"; }"
+          "  }"
+          "  spacer;"
+          "  ok_cancel;"
           "}"
         )
         (write-line line fp)
@@ -1592,6 +1633,433 @@
 )
 
 ;;; ============================================================================
+;;; 图纸自动清洗 DWG -> DXF -> DWG (BCLEAN)
+;;; 兼容 AutoCAD 2004 - 2024：支持当前图纸一键清洗与文件夹批量脚本清洗
+;;; ============================================================================
+
+(defun cbt:browse-folder (prompt / shell folder self path)
+  (setq path nil)
+  (vl-catch-all-apply
+    '(lambda ()
+       (setq shell (vlax-create-object "Shell.Application"))
+       (if shell
+         (progn
+           (setq folder (vlax-invoke shell 'BrowseForFolder 0 prompt 0 ""))
+           (if folder
+             (progn
+               (setq self (vlax-get folder 'Self))
+               (if self (setq path (vlax-get self 'Path)))
+               (vlax-release-object self)
+               (vlax-release-object folder)
+             )
+           )
+           (vlax-release-object shell)
+         )
+       )
+     )
+  )
+  path
+)
+
+(defun cbt:escape-lisp-str (s / i ch out)
+  (setq out "" i 1)
+  (while (<= i (strlen s))
+    (setq ch (substr s i 1))
+    (cond
+      ((= ch "\\") (setq out (strcat out "\\\\")))
+      ((= ch "\"") (setq out (strcat out "\\\"")))
+      (T           (setq out (strcat out ch)))
+    )
+    (setq i (1+ i))
+  )
+  out
+)
+
+(defun cbt:ensure-dir (dir / norm parts cur p)
+  (if (and dir (> (strlen dir) 0))
+    (progn
+      (setq norm (vl-string-translate "/" "\\" dir))
+      (while (and (> (strlen norm) 3) (= (substr norm (strlen norm)) "\\"))
+        (setq norm (substr norm 1 (1- (strlen norm))))
+      )
+      (if (not (vl-file-directory-p norm))
+        (progn
+          (setq cur "" p 1)
+          (while (<= p (strlen norm))
+            (if (= (substr norm p 1) "\\")
+              (progn
+                (if (and (> (strlen cur) 2) (not (vl-file-directory-p cur)))
+                  (vl-mkdir cur)
+                )
+              )
+            )
+            (setq cur (strcat cur (substr norm p 1)))
+            (setq p (1+ p))
+          )
+          (if (not (vl-file-directory-p norm)) (vl-mkdir norm))
+        )
+      )
+    )
+  )
+)
+
+(defun cbt:collect-dwgs (folder includeSub / res files dirs d sub)
+  (setq res '())
+  (if (and folder (vl-file-directory-p folder))
+    (progn
+      (setq folder (cbt:ensure-trailing-slash (vl-string-translate "/" "\\" folder)))
+      (setq files (vl-directory-files folder "*.dwg" 1))
+      (if files
+        (foreach f files
+          (setq res (cons (strcat folder f) res))
+        )
+      )
+      (if (= includeSub 1)
+        (progn
+          (setq dirs (vl-directory-files folder nil -1))
+          (if dirs
+            (foreach d dirs
+              (if (and (/= d ".") (/= d "..") (/= (strcase d) "BACKUP"))
+                (progn
+                  (setq sub (cbt:collect-dwgs (strcat folder d) 1))
+                  (foreach item sub (setq res (cons item res)))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (reverse res)
+)
+
+(defun cbt:resolve-clean-ver-tag (verIdx / acadVer maxIdx effIdx)
+  (setq acadVer (atof (getvar "ACADVER")))
+  (setq maxIdx
+    (cond
+      ((< acadVer 17.0) 0) ; AutoCAD 2004-2006 -> max 2004
+      ((< acadVer 18.0) 1) ; AutoCAD 2007-2009 -> max 2007
+      ((< acadVer 19.0) 2) ; AutoCAD 2010-2012 -> max 2010
+      ((< acadVer 22.0) 3) ; AutoCAD 2013-2017 -> max 2013
+      (T                4) ; AutoCAD 2018+     -> max 2018
+    )
+  )
+  (setq effIdx (min verIdx maxIdx))
+  (cond
+    ((= effIdx 1) "2007")
+    ((= effIdx 2) "2010")
+    ((= effIdx 3) "2013")
+    ((= effIdx 4) "2018")
+    (T            "2004")
+  )
+)
+
+(defun cbt:bclean-dialog (/ dclPath dclId res loop picked)
+  (setq dclPath (cbt:ensure-dcl))
+  (setq loop T res nil)
+  (while loop
+    (setq loop nil)
+    (setq dclId (load_dialog dclPath))
+    (if (or (< dclId 0) (not (new_dialog "cbt_bclean_dlg" dclId)))
+      (progn
+        (if (>= dclId 0) (unload_dialog dclId))
+        (princ "\n无法加载图纸清洗对话框。")
+        (setq res nil)
+      )
+      (progn
+        (cbt:fill-list "scope" '("当前打开的图纸 (一键清洗)" "批量清洗整个文件夹中的 DWG"))
+        (cbt:fill-list "outmode"
+          '("原文件夹加后缀另存 (默认，原图不动)"
+            "覆盖原图 (覆盖前自动备份到 Backup 文件夹)"
+            "另存到指定文件夹"))
+        (cbt:fill-list "ver"
+          '("AutoCAD 2004 DWG (默认，兼容 2004-2024)"
+            "AutoCAD 2007 DWG"
+            "AutoCAD 2010 DWG"
+            "AutoCAD 2013 DWG"
+            "AutoCAD 2018 DWG (低版本自动适配)"))
+
+        (set_tile "scope"   (itoa *cbt-clean-scope*))
+        (set_tile "srcdir"  *cbt-clean-srcdir*)
+        (set_tile "subdirs" (itoa *cbt-clean-subdirs*))
+        (set_tile "outmode" (itoa *cbt-clean-outmode*))
+        (set_tile "suffix"  (if (> (strlen *cbt-clean-suffix*) 0) *cbt-clean-suffix* "_clean"))
+        (set_tile "outdir"  *cbt-clean-outdir*)
+        (set_tile "ver"     (itoa *cbt-clean-ver*))
+        (set_tile "purge"   (itoa *cbt-clean-purge*))
+        (set_tile "audit"   (itoa *cbt-clean-audit*))
+        (set_tile "del_dxf" (itoa *cbt-clean-deldxf*))
+
+        (defun cbt:refresh-clean-modes (/ sc om)
+          (setq sc (atoi (get_tile "scope"))
+                om (atoi (get_tile "outmode")))
+          (mode_tile "srcdir"     (if (= sc 1) 0 1))
+          (mode_tile "browse_src" (if (= sc 1) 0 1))
+          (mode_tile "subdirs"    (if (= sc 1) 0 1))
+          (mode_tile "suffix"     (if (= om 1) 1 0))
+          (mode_tile "outdir"     (if (= om 2) 0 1))
+          (mode_tile "browse_out" (if (= om 2) 0 1))
+        )
+        (cbt:refresh-clean-modes)
+
+        (action_tile "scope"   "(cbt:refresh-clean-modes)")
+        (action_tile "outmode" "(cbt:refresh-clean-modes)")
+
+        (defun cbt:capture-clean-tiles ()
+          (setq *cbt-clean-scope*   (atoi (get_tile "scope"))
+                *cbt-clean-srcdir*  (vl-string-trim " " (get_tile "srcdir"))
+                *cbt-clean-subdirs* (atoi (get_tile "subdirs"))
+                *cbt-clean-outmode* (atoi (get_tile "outmode"))
+                *cbt-clean-suffix*  (vl-string-trim " " (get_tile "suffix"))
+                *cbt-clean-outdir*  (vl-string-trim " " (get_tile "outdir"))
+                *cbt-clean-ver*     (atoi (get_tile "ver"))
+                *cbt-clean-purge*   (atoi (get_tile "purge"))
+                *cbt-clean-audit*   (atoi (get_tile "audit"))
+                *cbt-clean-deldxf*  (atoi (get_tile "del_dxf")))
+        )
+
+        (action_tile "browse_src" "(cbt:capture-clean-tiles) (done_dialog 2)")
+        (action_tile "browse_out" "(cbt:capture-clean-tiles) (done_dialog 3)")
+        (action_tile "accept"     "(cbt:capture-clean-tiles) (done_dialog 1)")
+        (action_tile "cancel"     "(done_dialog 0)")
+
+        (setq res (start_dialog))
+        (unload_dialog dclId)
+
+        (cond
+          ((= res 2)
+            (setq picked (cbt:browse-folder "选择包含要清洗 DWG 图纸的文件夹"))
+            (if picked (setq *cbt-clean-srcdir* picked *cbt-clean-scope* 1))
+            (setq loop T)
+          )
+          ((= res 3)
+            (setq picked (cbt:browse-folder "选择清洗后 DWG 的输出文件夹"))
+            (if picked (setq *cbt-clean-outdir* picked *cbt-clean-outmode* 2))
+            (setq loop T)
+          )
+        )
+      )
+    )
+  )
+  (= res 1)
+)
+
+(defun cbt:resolve-clean-outpath (srcPath / dir base suf outDir cand)
+  (setq dir  (cbt:ensure-trailing-slash (vl-filename-directory srcPath))
+        base (vl-filename-base srcPath)
+        suf  (cbt:sanitize-filename *cbt-clean-suffix*))
+  (cond
+    ((= *cbt-clean-outmode* 1)
+      srcPath
+    )
+    ((= *cbt-clean-outmode* 2)
+      (setq outDir (cbt:ensure-trailing-slash (vl-string-translate "/" "\\" *cbt-clean-outdir*)))
+      (cbt:ensure-dir outDir)
+      (setq cand (strcat outDir base suf ".dwg"))
+      (if (= (strcase cand) (strcase srcPath))
+        (strcat outDir base "_clean.dwg")
+        cand
+      )
+    )
+    (T
+      (if (= (strlen suf) 0) (setq suf "_clean"))
+      (strcat dir base suf ".dwg")
+    )
+  )
+)
+
+(defun cbt:backup-dwg (srcPath / dir base bakDir bakPath idx)
+  (setq dir    (cbt:ensure-trailing-slash (vl-filename-directory srcPath))
+        base   (vl-filename-base srcPath)
+        bakDir (strcat dir "Backup\\"))
+  (cbt:ensure-dir bakDir)
+  (setq bakPath (strcat bakDir base "_bak.dwg") idx 1)
+  (while (findfile bakPath)
+    (setq bakPath (strcat bakDir base "_bak" (itoa idx) ".dwg")
+          idx (1+ idx))
+  )
+  (vl-file-copy srcPath bakPath)
+  bakPath
+)
+
+(defun cbt:write-purge-audit-lines (fp acadVer)
+  (if (= *cbt-clean-purge* 1)
+    (progn
+      (write-line "_.-PURGE _A * _N" fp)
+      (if (>= acadVer 17.0)
+        (write-line "_.-PURGE _R * _N" fp)
+      )
+    )
+  )
+  (if (= *cbt-clean-audit* 1)
+    (write-line "_.AUDIT _Y" fp)
+  )
+)
+
+(defun c:BCLEAN (/ acadVer verTag srcPath outPath dxfPath scrPath fp files f oldFdia
+                   needRegApps activeLower effectiveOut skippedOpen)
+  (if (not (cbt:bclean-dialog))
+    (princ "\n已取消图纸清洗。")
+    (progn
+      (setq acadVer (atof (getvar "ACADVER"))
+            verTag  (cbt:resolve-clean-ver-tag *cbt-clean-ver*))
+      (if (and (= *cbt-clean-outmode* 2) (= (strlen *cbt-clean-outdir*) 0))
+        (princ "\n未指定输出文件夹，已取消。请重新运行 BCLEAN 并选择输出目录。")
+        (cond
+          ;; ---- 模式 0：一键清洗当前打开的图纸 ----
+          ((= *cbt-clean-scope* 0)
+            (if (= (getvar "DWGTITLED") 0)
+              (princ "\n当前图纸尚未保存，请先保存后再执行 BCLEAN。")
+              (progn
+                (setq srcPath (strcat (cbt:ensure-trailing-slash (getvar "DWGPREFIX")) (getvar "DWGNAME")))
+                (setq effectiveOut (cbt:resolve-clean-outpath srcPath))
+                (if (= (strcase effectiveOut) (strcase srcPath))
+                  (progn
+                    ;; 当前图纸正被 AutoCAD 锁定，AutoLISP 模式下自动改存为 _clean 后缀防止冲突
+                    (setq effectiveOut (strcat (cbt:ensure-trailing-slash (vl-filename-directory srcPath))
+                                               (vl-filename-base srcPath) "_clean.dwg"))
+                    (princ "\n提示：当前图纸处于打开锁定状态，已自动改存为 _clean 后缀新文件（如需覆盖原图，请先关闭该图并在批量文件夹模式中执行）。")
+                  )
+                )
+                (setq dxfPath
+                  (if (= *cbt-clean-deldxf* 1)
+                    (vl-filename-mktemp "cbt_clean" nil ".dxf")
+                    (strcat (cbt:ensure-trailing-slash (vl-filename-directory effectiveOut))
+                            (vl-filename-base effectiveOut) ".dxf")
+                  )
+                )
+                (if (findfile dxfPath) (vl-file-delete dxfPath))
+                (setq oldFdia (getvar "FILEDIA"))
+                (setvar "FILEDIA" 0)
+                (if (= *cbt-clean-purge* 1)
+                  (progn
+                    (command "_.-PURGE" "_A" "*" "_N")
+                    (if (>= acadVer 17.0) (command "_.-PURGE" "_R" "*" "_N"))
+                  )
+                )
+                (if (= *cbt-clean-audit* 1)
+                  (command "_.AUDIT" "_Y")
+                )
+                (command "_.DXFOUT" dxfPath "_V" verTag "16")
+                (setvar "FILEDIA" oldFdia)
+
+                (if (not (findfile dxfPath))
+                  (princ "\n导出中间 DXF 失败，请检查当前图纸状态或目录写入权限。")
+                  (progn
+                    (setq scrPath (vl-filename-mktemp "cbt_clean" nil ".scr"))
+                    (setq fp (open scrPath "w"))
+                    (write-line "FILEDIA 0" fp)
+                    (write-line "CMDDIA 0" fp)
+                    (write-line (strcat "_.OPEN \"" dxfPath "\"") fp)
+                    (cbt:write-purge-audit-lines fp acadVer)
+                    (write-line (strcat "(if (findfile \"" (cbt:escape-lisp-str effectiveOut)
+                                        "\") (vl-file-delete \"" (cbt:escape-lisp-str effectiveOut) "\"))") fp)
+                    (write-line (strcat "_.SAVEAS " verTag " \"" effectiveOut "\"") fp)
+                    (if (= *cbt-clean-deldxf* 1)
+                      (write-line (strcat "(if (findfile \"" (cbt:escape-lisp-str dxfPath)
+                                          "\") (vl-file-delete \"" (cbt:escape-lisp-str dxfPath) "\"))") fp)
+                    )
+                    (write-line "(if (> (getvar \"DBMOD\") 0) (command \"_.CLOSE\" \"_Y\") (command \"_.CLOSE\"))" fp)
+                    (write-line "FILEDIA 1" fp)
+                    (write-line "CMDDIA 1" fp)
+                    (write-line (strcat "(princ \"\\n[BCLEAN] 当前图纸清洗完成，输出文件: "
+                                        (cbt:escape-lisp-str effectiveOut) "\\n\") (princ)") fp)
+                    (close fp)
+                    (princ (strcat "\n[BCLEAN] 正在自动从 DXF 重建并保存为 AutoCAD " verTag " DWG..."))
+                    (command "_.SCRIPT" scrPath)
+                  )
+                )
+              )
+            )
+          )
+
+          ;; ---- 模式 1：批量清洗整个文件夹 ----
+          (T
+            (if (or (= (strlen *cbt-clean-srcdir*) 0) (not (vl-file-directory-p *cbt-clean-srcdir*)))
+              (princ "\n未选择有效的源文件夹，请重新运行 BCLEAN。")
+              (progn
+                (setq files (cbt:collect-dwgs *cbt-clean-srcdir* *cbt-clean-subdirs*))
+                (if (not files)
+                  (princ "\n所选文件夹中未找到 DWG 图纸。")
+                  (progn
+                    (setq activeLower
+                      (if (= (getvar "DWGTITLED") 1)
+                        (strcase (strcat (cbt:ensure-trailing-slash (getvar "DWGPREFIX")) (getvar "DWGNAME")))
+                        ""
+                      )
+                    )
+                    (setq scrPath (vl-filename-mktemp "cbt_batch_clean" nil ".scr"))
+                    (setq fp (open scrPath "w") skippedOpen 0)
+                    (write-line "FILEDIA 0" fp)
+                    (write-line "CMDDIA 0" fp)
+
+                    (foreach f files
+                      (if (= (strcase f) activeLower)
+                        (setq skippedOpen (1+ skippedOpen))
+                        (progn
+                          (setq outPath (cbt:resolve-clean-outpath f))
+                          (if (= *cbt-clean-outmode* 1)
+                            (cbt:backup-dwg f)
+                          )
+                          (setq dxfPath
+                            (if (= *cbt-clean-deldxf* 1)
+                              (strcat (cbt:ensure-trailing-slash (vl-filename-directory f))
+                                      (vl-filename-base f) "_cbt_tmp.dxf")
+                              (strcat (cbt:ensure-trailing-slash (vl-filename-directory outPath))
+                                      (vl-filename-base outPath) ".dxf")
+                            )
+                          )
+                          (if (findfile dxfPath) (vl-file-delete dxfPath))
+
+                          ;; 1) 打开原 DWG -> Purge/Audit -> DXFOUT -> 关闭
+                          (write-line (strcat "_.OPEN \"" f "\"") fp)
+                          (cbt:write-purge-audit-lines fp acadVer)
+                          (write-line (strcat "(if (findfile \"" (cbt:escape-lisp-str dxfPath)
+                                              "\") (vl-file-delete \"" (cbt:escape-lisp-str dxfPath) "\"))") fp)
+                          (write-line (strcat "_.DXFOUT \"" dxfPath "\" _V " verTag " 16") fp)
+                          (write-line "(if (> (getvar \"DBMOD\") 0) (command \"_.CLOSE\" \"_Y\") (command \"_.CLOSE\"))" fp)
+
+                          ;; 2) 打开 DXF -> Purge/Audit -> 删除目标旧文件 -> SAVEAS -> 删临时 DXF -> 关闭
+                          (write-line (strcat "_.OPEN \"" dxfPath "\"") fp)
+                          (cbt:write-purge-audit-lines fp acadVer)
+                          (write-line (strcat "(if (findfile \"" (cbt:escape-lisp-str outPath)
+                                              "\") (vl-file-delete \"" (cbt:escape-lisp-str outPath) "\"))") fp)
+                          (write-line (strcat "_.SAVEAS " verTag " \"" outPath "\"") fp)
+                          (if (= *cbt-clean-deldxf* 1)
+                            (write-line (strcat "(if (findfile \"" (cbt:escape-lisp-str dxfPath)
+                                                "\") (vl-file-delete \"" (cbt:escape-lisp-str dxfPath) "\"))") fp)
+                          )
+                          (write-line "(if (> (getvar \"DBMOD\") 0) (command \"_.CLOSE\" \"_Y\") (command \"_.CLOSE\"))" fp)
+                        )
+                      )
+                    )
+
+                    (write-line "FILEDIA 1" fp)
+                    (write-line "CMDDIA 1" fp)
+                    (write-line (strcat "(princ \"\\n[BCLEAN] 批量清洗脚本执行完毕，共处理 "
+                                        (itoa (- (length files) skippedOpen)) " 张图纸（目标版本 AutoCAD "
+                                        verTag " DWG）。\\n\") (princ)") fp)
+                    (close fp)
+                    (if (> skippedOpen 0)
+                      (princ "\n提示：已自动跳过当前正在打开的图纸（可用「当前打开图纸」模式单独清洗）。")
+                    )
+                    (princ (strcat "\n[BCLEAN] 开始批量清洗 " (itoa (- (length files) skippedOpen))
+                                   " 张图纸（目标版本 AutoCAD " verTag " DWG）..."))
+                    (command "_.SCRIPT" scrPath)
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (princ)
+)
+
+;;; ============================================================================
 ;;; 经典顶部菜单栏自动挂载与一键卸载 (兼容 AutoCAD 2004 - 2024)
 ;;; ============================================================================
 
@@ -1634,8 +2102,9 @@
                (vla-addmenuitem menu 1 "逐点批量编号 (BNUM)" "\003\003_BNUM ")
                (vla-addmenuitem menu 2 "坐标引线标注 (BCOORD)" "\003\003_BCOORD ")
                (vla-addmenuitem menu 3 "长度面积统计 (BSTAT)" "\003\003_BSTAT ")
-               (vla-addseparator menu 4)
-               (vla-addmenuitem menu 5 "卸载插件" "\003\003_BPLOT_UNINSTALL ")
+               (vla-addmenuitem menu 4 "图纸清洗 DWG↔DXF (BCLEAN)" "\003\003_BCLEAN ")
+               (vla-addseparator menu 5)
+               (vla-addmenuitem menu 6 "卸载插件" "\003\003_BPLOT_UNINSTALL ")
                (if (= (vla-get-onmenubar menu) :vlax-false)
                  (progn
                    (setq menuBar (vla-get-menubar (vlax-get-acad-object)))
@@ -1682,5 +2151,5 @@
 )
 
 (cbt:install-menu)
-(princ "\n[CadBatchTool] 已加载！顶部菜单「CAD批打编号」已就绪，可用命令: BPLOT / BNUM / BCOORD / BSTAT / BPLOT_UNINSTALL\n")
+(princ "\n[CadBatchTool] 已加载！顶部菜单「CAD批打编号」已就绪，可用命令: BPLOT / BNUM / BCOORD / BSTAT / BCLEAN / BPLOT_UNINSTALL\n")
 (princ)

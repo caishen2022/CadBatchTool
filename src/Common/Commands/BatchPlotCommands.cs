@@ -90,6 +90,12 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
         LengthAreaStatCommands.Execute(doc);
     }
 
+    [CommandMethod("BCLEAN", CommandFlags.Session)]
+    public void DrawingClean()
+    {
+        DrawingCleanCommands.Execute();
+    }
+
     [CommandMethod("_CBT_INTERNAL_PREVIEW", CommandFlags.NoHistory)]
     public void InternalPreview()
     {

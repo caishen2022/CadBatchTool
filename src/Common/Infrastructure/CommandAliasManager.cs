@@ -29,6 +29,7 @@ internal static class CommandAliasManager
         new AliasableCommand("逐点批量编号", "BNUM"),
         new AliasableCommand("坐标引线标注", "BCOORD"),
         new AliasableCommand("长度面积统计", "BSTAT"),
+        new AliasableCommand("图纸清洗 (DWG↔DXF)", "BCLEAN"),
         new AliasableCommand("快捷键设置", "BPLOT_SHORTCUTS"),
     };
 
