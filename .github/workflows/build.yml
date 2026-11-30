@@ -25,24 +25,47 @@ jobs:
       - name: Restore & Build AutoCAD 2015-2024 Plugin (net48)
         run: dotnet build src/AcadBatchPlot/AcadBatchPlot.csproj -c Release
 
-      - name: Package Build Artifacts
+      - name: Prepare Payload and Portable Zip Packages
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/net48 | Out-Null
-          New-Item -ItemType Directory -Force -Path dist/lisp | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/payload/net48 | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/payload/lisp | Out-Null
 
-          Copy-Item -Recurse -Force bin-acad/* dist/net48/
-          Remove-Item -Force -ErrorAction SilentlyContinue dist/net48/*.pdb
-          Copy-Item -Force README.md dist/net48/
-          Copy-Item -Force LICENSE dist/net48/
+          Copy-Item -Recurse -Force bin-acad/* dist/payload/net48/
+          Remove-Item -Force -ErrorAction SilentlyContinue dist/payload/net48/*.pdb
+          Copy-Item -Force README.md dist/payload/net48/
+          Copy-Item -Force LICENSE dist/payload/net48/
 
-          Copy-Item -Force lisp/CadBatchTool.lsp dist/lisp/
-          Copy-Item -Force lisp/CadBatchTool.dcl dist/lisp/
-          Copy-Item -Force README.md dist/lisp/
-          Copy-Item -Force LICENSE dist/lisp/
+          Copy-Item -Force lisp/CadBatchTool.lsp dist/payload/lisp/
+          Copy-Item -Force lisp/CadBatchTool.dcl dist/payload/lisp/
+          Copy-Item -Force README.md dist/payload/lisp/
+          Copy-Item -Force LICENSE dist/payload/lisp/
 
-          Compress-Archive -Path dist/net48/* -DestinationPath dist/CadBatchTool-AutoCAD2015-2024-Net48.zip -Force
-          Compress-Archive -Path dist/lisp/* -DestinationPath dist/CadBatchTool-AutoCAD2004-2014-LISP.zip -Force
+          # 制作内嵌到单文件安装器的 Payload.zip（保持 net48/ 与 lisp/ 目录结构）
+          Compress-Archive -Path dist/payload/net48, dist/payload/lisp -DestinationPath dist/Payload.zip -Force
+
+          # 同时保留绿色便携压缩包
+          Compress-Archive -Path dist/payload/net48/* -DestinationPath dist/CadBatchTool-AutoCAD2015-2024-Net48.zip -Force
+          Compress-Archive -Path dist/payload/lisp/* -DestinationPath dist/CadBatchTool-AutoCAD2004-2014-LISP.zip -Force
+
+      - name: Build Standalone Single-File CadBatchToolSetup.exe
+        run: dotnet build src/CadBatchToolSetup/CadBatchToolSetup.csproj -c Release
+
+      - name: Verify Standalone EXE
+        shell: pwsh
+        run: |
+          $exe = "dist/setup/CadBatchToolSetup.exe"
+          if (-not (Test-Path $exe)) { throw "Missing CadBatchToolSetup.exe" }
+          $size = (Get-Item $exe).Length
+          Write-Host "CadBatchToolSetup.exe size: $size bytes"
+          if ($size -lt 500000) { throw "CadBatchToolSetup.exe too small ($size bytes), Payload.zip may not be embedded!" }
+          Copy-Item -Force $exe dist/CadBatchToolSetup.exe
+
+      - name: Upload Standalone Installer EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CadBatchToolSetup-EXE
+          path: dist/CadBatchToolSetup.exe
 
       - name: Upload AutoCAD 2015-2024 (.NET) Artifact
         uses: actions/upload-artifact@v4
@@ -61,5 +84,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            dist/CadBatchToolSetup.exe
             dist/CadBatchTool-AutoCAD2015-2024-Net48.zip
             dist/CadBatchTool-AutoCAD2004-2014-LISP.zip

@@ -1293,5 +1293,95 @@
   (princ)
 )
 
-(princ "\n[CadBatchTool] 已加载！可用命令: BPLOT (通用批量打印) / BNUM (逐点批量编号) / BCOORD (坐标引线标注)\n")
+;;; ============================================================================
+;;; 经典顶部菜单栏自动挂载与一键卸载 (兼容 AutoCAD 2004 - 2024)
+;;; ============================================================================
+
+(defun cbt:get-main-menus (/ acad groups grp)
+  (setq acad (vlax-get-acad-object))
+  (setq groups (vla-get-menugroups acad))
+  (setq grp (vl-catch-all-apply 'vla-item (list groups "ACAD")))
+  (if (vl-catch-all-error-p grp)
+    (setq grp (vl-catch-all-apply 'vla-item (list groups 0)))
+  )
+  (if (and grp (not (vl-catch-all-error-p grp)))
+    (vla-get-menus grp)
+    nil
+  )
+)
+
+(defun cbt:install-menu (/ menus menu oldCnt i item menuBar)
+  (vl-catch-all-apply
+    '(lambda ()
+       (setq menus (cbt:get-main-menus))
+       (if menus
+         (progn
+           (setq menu (vl-catch-all-apply 'vla-item (list menus "CAD批打编号")))
+           (if (vl-catch-all-error-p menu)
+             (setq menu (vla-add menus "CAD批打编号"))
+             (progn
+               (setq oldCnt (vla-get-count menu) i 0)
+               (while (< i oldCnt)
+                 (setq item (vl-catch-all-apply 'vla-item (list menu 0)))
+                 (if (and item (not (vl-catch-all-error-p item)))
+                   (vl-catch-all-apply 'vla-delete (list item))
+                 )
+                 (setq i (1+ i))
+               )
+             )
+           )
+           (if (and menu (not (vl-catch-all-error-p menu)))
+             (progn
+               (vla-addmenuitem menu 0 "通用批量打印 (BPLOT)" "\003\003_BPLOT ")
+               (vla-addmenuitem menu 1 "逐点批量编号 (BNUM)" "\003\003_BNUM ")
+               (vla-addmenuitem menu 2 "坐标引线标注 (BCOORD)" "\003\003_BCOORD ")
+               (vla-addseparator menu 3)
+               (vla-addmenuitem menu 4 "卸载插件" "\003\003_BPLOT_UNINSTALL ")
+               (if (= (vla-get-onmenubar menu) :vlax-false)
+                 (progn
+                   (setq menuBar (vla-get-menubar (vlax-get-acad-object)))
+                   (vla-insertinmenubar menu (1+ (vla-get-count menuBar)))
+                 )
+               )
+             )
+           )
+         )
+       )
+     )
+  )
+)
+
+(defun cbt:remove-menu (/ menus menu)
+  (vl-catch-all-apply
+    '(lambda ()
+       (setq menus (cbt:get-main-menus))
+       (if menus
+         (progn
+           (setq menu (vl-catch-all-apply 'vla-item (list menus "CAD批打编号")))
+           (if (and menu (not (vl-catch-all-error-p menu)))
+             (vla-removefrommenubar menu)
+           )
+         )
+       )
+     )
+  )
+)
+
+(defun c:BPLOT_UNINSTALL (/ localApp setupExe)
+  (cbt:remove-menu)
+  (setq localApp (getenv "LOCALAPPDATA"))
+  (if (not localApp) (setq localApp (getenv "APPDATA")))
+  (setq setupExe (if localApp (strcat localApp "\\CadBatchTool\\CadBatchToolSetup.exe") ""))
+  (if (and (> (strlen setupExe) 0) (findfile setupExe))
+    (progn
+      (princ "\n已移除菜单栏，正在启动卸载程序清理自动加载项与文件...")
+      (startapp setupExe "--uninstall")
+    )
+    (princ "\n已移除「CAD批打编号」菜单栏。如曾手动添加到 APPLOAD 启动组，请在 APPLOAD 启动组中将其删除。")
+  )
+  (princ)
+)
+
+(cbt:install-menu)
+(princ "\n[CadBatchTool] 已加载！顶部菜单「CAD批打编号」已就绪，可用命令: BPLOT / BNUM / BCOORD / BPLOT_UNINSTALL\n")
 (princ)

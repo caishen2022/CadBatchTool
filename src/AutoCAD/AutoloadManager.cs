@@ -80,6 +80,161 @@ public static class AutoloadManager
     }
 
     /// <summary>
+    /// 彻底卸载所有 AutoCAD 版本下的自动加载注册表项（2015-2024 .NET Applications + 2004-2014 Appload Startup）
+    /// 以及 Windows 当前用户的控制面板卸载项。
+    /// </summary>
+    public static int UninstallAllVersions()
+    {
+        var removed = 0;
+        const string acadRoot = @"Software\Autodesk\AutoCAD";
+
+        try
+        {
+            using var root = Registry.CurrentUser.OpenSubKey(acadRoot);
+            if (root != null)
+            {
+                foreach (var release in root.GetSubKeyNames())
+                {
+                    using var releaseKey = root.OpenSubKey(release);
+                    if (releaseKey == null) continue;
+
+                    foreach (var product in releaseKey.GetSubKeyNames())
+                    {
+                        var appPath = $@"{acadRoot}\{release}\{product}\Applications";
+                        try
+                        {
+                            using var appsKey = Registry.CurrentUser.OpenSubKey(appPath, writable: true);
+                            if (appsKey != null && appsKey.OpenSubKey(AppKeyName) != null)
+                            {
+                                appsKey.DeleteSubKeyTree(AppKeyName, throwOnMissingSubKey: false);
+                                removed++;
+                            }
+                        }
+                        catch
+                        {
+                        }
+
+                        // 清理 2004-2014 的 Appload 启动组条目
+                        var profilesPath = $@"{acadRoot}\{release}\{product}\Profiles";
+                        try
+                        {
+                            using var profilesKey = Registry.CurrentUser.OpenSubKey(profilesPath);
+                            if (profilesKey == null) continue;
+                            foreach (var profile in profilesKey.GetSubKeyNames())
+                            {
+                                var startupPath = $@"{profilesPath}\{profile}\Dialogs\Appload\Startup";
+                                removed += RemoveLispFromStartupKey(startupPath);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        // 清理 Windows "应用和功能" 卸载项
+        try
+        {
+            using var uninstallRoot = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall", writable: true);
+            if (uninstallRoot != null && uninstallRoot.OpenSubKey(AppKeyName) != null)
+            {
+                uninstallRoot.DeleteSubKeyTree(AppKeyName, throwOnMissingSubKey: false);
+            }
+        }
+        catch
+        {
+        }
+
+        return removed;
+    }
+
+    private static int RemoveLispFromStartupKey(string startupPath)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(startupPath, writable: true);
+            if (key == null) return 0;
+
+            var numObj = key.GetValue("NumStartup");
+            if (numObj == null || !int.TryParse(numObj.ToString(), out var count) || count <= 0)
+            {
+                return 0;
+            }
+
+            var kept = new List<string>();
+            var removed = 0;
+            for (var i = 1; i <= count; i++)
+            {
+                var val = key.GetValue(i + "Startup")?.ToString() ?? "";
+                if (val.IndexOf("CadBatchTool.lsp", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    removed++;
+                }
+                else if (!string.IsNullOrWhiteSpace(val))
+                {
+                    kept.Add(val);
+                }
+            }
+
+            if (removed == 0) return 0;
+
+            for (var i = 1; i <= count; i++)
+            {
+                key.DeleteValue(i + "Startup", throwOnMissingValue: false);
+            }
+
+            for (var i = 0; i < kept.Count; i++)
+            {
+                key.SetValue((i + 1) + "Startup", kept[i], RegistryValueKind.String);
+            }
+
+            key.SetValue("NumStartup", kept.Count.ToString(), RegistryValueKind.String);
+            return removed;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 计划在后台延迟删除 %LocalAppData%\CadBatchTool 目录（避免当前正在加载的 DLL 被占用导致删除失败）。
+    /// </summary>
+    public static void ScheduleInstallDirectoryCleanup()
+    {
+        try
+        {
+            var installDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CadBatchTool");
+            if (!Directory.Exists(installDir))
+            {
+                return;
+            }
+
+            // 若当前 DLL 正位于安装目录，等待数秒并在下次退出时尝试清理
+            var cmdArgs = $"/c ping 127.0.0.1 -n 3 > nul & rd /s /q \"{installDir}\"";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = cmdArgs,
+                CreateNoWindow = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                UseShellExecute = false
+            });
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
     /// 检测当前 AutoCAD 是否已安装自动加载。
     /// </summary>
     /// <param name="dllPath">输出已注册的 DLL 路径</param>

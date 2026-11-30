@@ -818,6 +818,12 @@ public sealed partial class RectangleBatchPlotForm : Window
         CadDialog.ShowModal(dialog);
     }
 
+    private void UninstallPlugin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPrinting) return;
+        new BatchPlotCommands().UninstallPlugin();
+    }
+
     // ── 选项联动事件 ──
 
     private void OutputMode_SelectionChanged(object sender, SelectionChangedEventArgs e)

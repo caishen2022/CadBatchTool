@@ -67,10 +67,15 @@
                         Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
                         Click="SortSettings_Click"
                         ToolTip="切换从左到右或从上到下的空间排列顺序。" />
-                <Button x:Name="_scaleSettingsBtn" Content="比例与识别设置" MinWidth="106" Height="26"
-                        Style="{StaticResource PluginButtonStyle}"
+                <Button x:Name="_scaleSettingsBtn" Content="比例与识别设置" MinWidth="104" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
                         Click="ScaleSettings_Click"
                         ToolTip="管理标准比例库、纸张匹配容差、四直线矩形识别与打印选项。" />
+                <Button x:Name="_uninstallBtn" Content="卸载插件" MinWidth="74" Height="26"
+                        Style="{StaticResource PluginButtonStyle}"
+                        Foreground="#C42B1C"
+                        Click="UninstallPlugin_Click"
+                        ToolTip="取消 CAD 自动加载、移除菜单栏/功能区并清理插件安装。" />
             </StackPanel>
 
             <!-- 第 2 行：输出方式、设备、打印样式 -->

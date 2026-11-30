@@ -139,7 +139,7 @@ public static class CadRibbonInstaller
         }),
         ("工具设置", new[]
         {
-            new[] { ("快捷键设置", "BPLOT_SHORTCUTS"), ("安装自动加载", "BPLOT_AUTOLOAD"), ("卸载自动加载", "BPLOT_UNAUTOLOAD") },
+            new[] { ("快捷键设置", "BPLOT_SHORTCUTS"), ("安装自动加载", "BPLOT_AUTOLOAD"), ("卸载插件", "BPLOT_UNINSTALL") },
         }),
     };
 
@@ -261,8 +261,30 @@ public static class CadRibbonInstaller
 
         // 手动命令：给一行明确回执，避免用户不知道是否执行过。
         WriteManualCommandFeedback(_installedOnce
-            ? "\nLA打印：功能区选项卡已安装（[有云] 右侧）。"
-            : "\nLA打印：功能区选项卡安装失败，详见同目录 " + LogFileName + "。");
+            ? "\nCAD批打编号：功能区选项卡已安装。"
+            : "\nCAD批打编号：功能区选项卡安装失败，详见同目录 " + LogFileName + "。");
+    }
+
+    /// <summary>停止守护并从当前功能区立即移除本插件选项卡（卸载插件时调用）。</summary>
+    public static void Uninstall()
+    {
+        MarkFinished();
+        StopAllChannels();
+        try
+        {
+            var ribbon = FindRibbon();
+            if (ribbon != null)
+            {
+                var tabs = GetMember(ribbon, "Tabs");
+                if (tabs != null)
+                {
+                    RemoveExistingTab(tabs);
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     /// <summary>UI 计时器通道：即使 Idle 事件不触发也能完成安装与守护。</summary>

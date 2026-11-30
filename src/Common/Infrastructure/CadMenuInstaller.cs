@@ -118,7 +118,7 @@ public static class CadMenuInstaller
             // 工具与加载管理
             AddMenuItem(menu, "快捷键设置", "BPLOT_SHORTCUTS");
             AddMenuItem(menu, "安装自动加载", "BPLOT_AUTOLOAD");
-            AddMenuItem(menu, "卸载自动加载", "BPLOT_UNAUTOLOAD");
+            AddMenuItem(menu, "卸载插件", "BPLOT_UNINSTALL");
 
             // 已在菜单栏上的弹出菜单不能重复插入，否则部分 CAD 宿主会抛出 COM 反射异常。
             if (!IsMenuOnMenuBar(menu))
@@ -147,6 +147,38 @@ public static class CadMenuInstaller
     /// 获取已存在的批打印菜单；不存在时创建后再返回。
     /// 只有确认不存在同名菜单时才调用 Add，避免“菜单组中存在弹出菜单”异常。
     /// </summary>
+
+    /// <summary>
+    /// 从当前 CAD 会话中移除本插件菜单栏与功能区选项卡（卸载插件时调用）。
+    /// </summary>
+    public static void Uninstall()
+    {
+        try
+        {
+            CadRibbonInstaller.Uninstall();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            var menuGroups = CadApp.MenuGroups;
+            if (menuGroups == null) return;
+            var menuGroup = InvokeItem(menuGroups, PreferredMenuGroupName) ?? InvokeItem(menuGroups, 0);
+            if (menuGroup == null) return;
+            var menus = GetProperty(menuGroup, "Menus");
+            if (menus == null) return;
+            var menu = TryGetMenu(menus);
+            if (menu != null)
+            {
+                TryInvoke(menu, "RemoveFromMenuBar");
+            }
+        }
+        catch
+        {
+        }
+    }
 
     private static bool IsMenuBarVisible()
     {

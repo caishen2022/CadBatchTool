@@ -8,14 +8,25 @@
 
 ---
 
-## 版本支持（双版本覆盖 AutoCAD 2004–2024）
+## 版本支持与安装方式（覆盖 AutoCAD 2004–2024）
+
+### 推荐方式：单文件独立安装/卸载程序 `CadBatchToolSetup.exe`
+直接下载 **[Releases](https://github.com/caishen2022/CadBatchTool/releases)** 中的 **`CadBatchToolSetup.exe`**（单个绿色可执行文件，无需解压、无需管理员权限）：
+1. 双击运行 `CadBatchToolSetup.exe`，程序会自动扫描本机已安装的 **AutoCAD 2004–2024** 全部版本。
+2. 点击 **【一键安装 / 更新】**：
+   - **AutoCAD 2015–2024**：自动部署 .NET 插件、写入自加载项与信任路径（免弹窗），重启 CAD 自动加载并常驻顶部菜单/功能区 **CAD批打编号**。
+   - **AutoCAD 2004–2014**：自动部署 AutoLISP 脚本、写入 `APPLOAD` 启动组与搜索路径，重启 CAD 自动加载并常驻顶部菜单 **CAD批打编号**。
+3. **随时一键卸载**（三种方式任选）：
+   - 在 AutoCAD 顶部菜单 **CAD批打编号 → 卸载插件**、功能区 **卸载插件**、或 `BPLOT` 主面板顶部 **卸载插件** 按钮（或直接输入命令 `BPLOT_UNINSTALL`）；
+   - 再次运行 `CadBatchToolSetup.exe`，点击 **【一键卸载插件】**；
+   - 在 Windows **设置 → 应用和功能 / 控制面板** 中卸载 `CadBatchTool`。
+
+### 绿色便携包（手动加载）
 
 | 适用版本 | 实现方式 | 加载方式 | 下载产物 |
 | :--- | :--- | :--- | :--- |
 | **AutoCAD 2015–2024 (x64)** | C# (.NET Framework 4.8 + WPF) | `NETLOAD` 加载 `CadBatchTool.dll` | `CadBatchTool-AutoCAD2015-2024-Net48.zip` |
 | **AutoCAD 2004–2014**（亦兼容更高版本） | AutoLISP + DCL（内置 DCL 兜底） | `APPLOAD` 加载 `lisp/CadBatchTool.lsp` | `CadBatchTool-AutoCAD2004-2014-LISP.zip` |
-
-> 可直接在本仓库的 **Actions**（或 **Releases**）页面下载自动构建好的压缩包，无需本地安装 Visual Studio。
 
 ---
 

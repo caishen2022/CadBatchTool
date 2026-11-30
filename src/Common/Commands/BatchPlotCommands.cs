@@ -150,22 +150,43 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
     }
 
     [CommandMethod("BPLOT_UNAUTOLOAD")]
-    public void UninstallAutoload()
+    public void UninstallAutoload() => UninstallPlugin();
+
+    [CommandMethod("BPLOT_UNINSTALL", CommandFlags.Session)]
+    public void UninstallPlugin()
     {
+        var confirm = MessageBox.Show(
+            "确定要卸载「CAD 批打编号」插件吗？\n\n卸载操作将会：\n1. 取消所有 AutoCAD 版本的开机自动加载\n2. 立即移除当前 CAD 菜单栏与功能区选项卡\n3. 清理自动添加的快捷命令与本地安装文件",
+            "卸载插件",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
         try
         {
-            var removed = AutoloadManager.Uninstall();
+            // 若批打面板正打开，先关闭
+            if (_rectangleBatchPlotForm is { IsLoaded: true })
+            {
+                _rectangleBatchPlotForm.Close();
+            }
+
+            var removed = AutoloadManager.UninstallAllVersions();
+            CadMenuInstaller.Uninstall();
+            CommandAliasManager.Apply(new System.Collections.Generic.Dictionary<string, string>(), out _);
+            AutoloadManager.ScheduleInstallDirectoryCleanup();
+
             MessageBox.Show(
-                removed > 0
-                    ? "已卸载当前 AutoCAD 的自动加载项。当前会话插件仍可继续使用，重启后不再自动加载。"
-                    : "没有找到已安装的自动加载项。",
-                "CAD 批量打印与编号",
+                $"插件已卸载完成（共清理 {removed} 处自动加载项）。\n\n顶部菜单与功能区已移除，重启 AutoCAD 后本插件将不再加载。",
+                "卸载插件",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
         catch (System.Exception ex)
         {
-            MessageBox.Show("卸载自动加载失败: " + ex.Message, "CAD 批量打印与编号", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("卸载插件时发生异常: " + ex.Message, "卸载插件", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
