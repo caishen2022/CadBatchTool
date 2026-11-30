@@ -193,7 +193,7 @@ public sealed class NumberingOptions
 public sealed class TextNumberingOptions
 {
     public NumberingOptions Rule { get; set; } = new();
-    public double TextHeight { get; set; } = 300d;
+    public double TextHeight { get; set; } = 3d;
     public NumberFrameStyle FrameStyle { get; set; } = NumberFrameStyle.None;
     /// <summary>外框边距系数（相对字高）。</summary>
     public double FramePaddingFactor { get; set; } = 0.35d;
@@ -201,7 +201,7 @@ public sealed class TextNumberingOptions
     public TextNumberingOptions Clone() => new()
     {
         Rule = Rule?.Clone() ?? new NumberingOptions(),
-        TextHeight = TextHeight > 0 ? TextHeight : 300d,
+        TextHeight = TextHeight > 0 ? TextHeight : 3d,
         FrameStyle = Enum.IsDefined(typeof(NumberFrameStyle), FrameStyle) ? FrameStyle : NumberFrameStyle.None,
         FramePaddingFactor = FramePaddingFactor > 0 ? FramePaddingFactor : 0.35d
     };
@@ -212,7 +212,7 @@ public sealed class TextNumberingOptions
         Rule.Normalize();
         if (TextHeight <= 0 || double.IsNaN(TextHeight) || double.IsInfinity(TextHeight))
         {
-            TextHeight = 300d;
+            TextHeight = 3d;
         }
 
         if (!Enum.IsDefined(typeof(NumberFrameStyle), FrameStyle))

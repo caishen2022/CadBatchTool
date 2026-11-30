@@ -20,7 +20,7 @@
 (if (not *cbt-bnum-step*)   (setq *cbt-bnum-step*   1))
 (if (not *cbt-bnum-desc*)   (setq *cbt-bnum-desc*   0)) ; 0=递增, 1=递减
 (if (not *cbt-bnum-pad*)    (setq *cbt-bnum-pad*    3))
-(if (not *cbt-bnum-height*) (setq *cbt-bnum-height* 300.0))
+(if (not *cbt-bnum-height*) (setq *cbt-bnum-height* 3.0))
 (if (not *cbt-bnum-frame*)  (setq *cbt-bnum-frame*  0)) ; 0=无框, 1=圆圈, 2=方框
 
 (if (not *cbt-plot-mode*)       (setq *cbt-plot-mode*       0)) ; 0=PDF, 1=实体打印机
