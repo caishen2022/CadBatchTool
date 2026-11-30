@@ -20,6 +20,105 @@ public enum NumberFrameStyle
     Box = 2
 }
 
+/// <summary>坐标标注轴向映射方式。</summary>
+public enum CoordinateAxisMode
+{
+    /// <summary>CAD 原生坐标：图纸 X 标为 X，图纸 Y 标为 Y。</summary>
+    CadNative = 0,
+    /// <summary>国内工程/测量坐标：图纸 Y 标为 X（北向），图纸 X 标为 Y（东向）。</summary>
+    SurveySwapXY = 1
+}
+
+/// <summary>坐标值读取来源。</summary>
+public enum CoordinateSystemSource
+{
+    /// <summary>世界坐标系 (WCS)。</summary>
+    Wcs = 0,
+    /// <summary>当前用户坐标系 (UCS)。</summary>
+    CurrentUcs = 1
+}
+
+/// <summary>引线起点符号样式。</summary>
+public enum LeaderStartStyle
+{
+    Arrow = 0,
+    Dot = 1,
+    None = 2
+}
+
+/// <summary>坐标引线标注（BCOORD）配置。</summary>
+public sealed class CoordLabelOptions
+{
+    public CoordinateAxisMode AxisMode { get; set; } = CoordinateAxisMode.CadNative;
+    public CoordinateSystemSource CoordSource { get; set; } = CoordinateSystemSource.Wcs;
+    /// <summary>坐标单位缩放系数（例如 1=原值，0.001=毫米转米）。</summary>
+    public double UnitScale { get; set; } = 1.0d;
+    /// <summary>小数位数（0-6，默认 3）。</summary>
+    public int DecimalPlaces { get; set; } = 3;
+    public string XPrefix { get; set; } = "X=";
+    public string YPrefix { get; set; } = "Y=";
+    public double TextHeight { get; set; } = 300d;
+    public LeaderStartStyle StartStyle { get; set; } = LeaderStartStyle.Arrow;
+
+    public (string TopLine, string BottomLine) FormatCoordinates(double rawX, double rawY)
+    {
+        var scale = UnitScale > 0 && !double.IsNaN(UnitScale) && !double.IsInfinity(UnitScale) ? UnitScale : 1.0d;
+        var decimals = Math.Max(0, Math.Min(6, DecimalPlaces));
+        var fmt = "F" + decimals.ToString(CultureInfo.InvariantCulture);
+
+        double displayX;
+        double displayY;
+        if (AxisMode == CoordinateAxisMode.SurveySwapXY)
+        {
+            displayX = rawY * scale;
+            displayY = rawX * scale;
+        }
+        else
+        {
+            displayX = rawX * scale;
+            displayY = rawY * scale;
+        }
+
+        // 消除 -0.000
+        if (Math.Abs(displayX) < Math.Pow(10, -(decimals + 1))) displayX = 0d;
+        if (Math.Abs(displayY) < Math.Pow(10, -(decimals + 1))) displayY = 0d;
+
+        var top = (XPrefix ?? "X=") + displayX.ToString(fmt, CultureInfo.InvariantCulture);
+        var bottom = (YPrefix ?? "Y=") + displayY.ToString(fmt, CultureInfo.InvariantCulture);
+        return (top, bottom);
+    }
+
+    public CoordLabelOptions Clone() => new()
+    {
+        AxisMode = AxisMode,
+        CoordSource = CoordSource,
+        UnitScale = UnitScale,
+        DecimalPlaces = DecimalPlaces,
+        XPrefix = XPrefix ?? "X=",
+        YPrefix = YPrefix ?? "Y=",
+        TextHeight = TextHeight,
+        StartStyle = StartStyle
+    };
+
+    public void Normalize()
+    {
+        if (!Enum.IsDefined(typeof(CoordinateAxisMode), AxisMode))
+            AxisMode = CoordinateAxisMode.CadNative;
+        if (!Enum.IsDefined(typeof(CoordinateSystemSource), CoordSource))
+            CoordSource = CoordinateSystemSource.Wcs;
+        if (!Enum.IsDefined(typeof(LeaderStartStyle), StartStyle))
+            StartStyle = LeaderStartStyle.Arrow;
+        if (UnitScale <= 0d || double.IsNaN(UnitScale) || double.IsInfinity(UnitScale))
+            UnitScale = 1.0d;
+        if (DecimalPlaces < 0 || DecimalPlaces > 6)
+            DecimalPlaces = 3;
+        XPrefix ??= "X=";
+        YPrefix ??= "Y=";
+        if (TextHeight <= 0d || double.IsNaN(TextHeight) || double.IsInfinity(TextHeight))
+            TextHeight = 300d;
+    }
+}
+
 /// <summary>
 /// 统一编号规则配置（供 PDF 批量输出命名与图纸内逐点批量编号共用）。
 /// 支持自定义起始值、递增/递减、步长、补零位数、前缀与后缀。

@@ -70,3 +70,35 @@ cbt_bnum_dlg : dialog {
   spacer;
   ok_cancel;
 }
+
+cbt_bcoord_dlg : dialog {
+  label = "坐标引线标注 (BCOORD - AutoLISP)";
+  : boxed_column {
+    label = "坐标系与数值格式";
+    : popup_list { key = "axis_mode"; label = "坐标模式:"; width = 42; }
+    : row {
+      : popup_list { key = "coord_src"; label = "坐标来源:"; width = 20; }
+      : popup_list { key = "decimals"; label = "小数位数:"; width = 18; }
+    }
+    : row {
+      : edit_box { key = "unit_scale"; label = "单位系数(1=原值,0.001=mm转m):"; edit_width = 10; }
+    }
+    : row {
+      : edit_box { key = "xprefix"; label = "上行前缀:"; edit_width = 8; }
+      : edit_box { key = "yprefix"; label = "下行前缀:"; edit_width = 8; }
+    }
+  }
+
+  : boxed_column {
+    label = "引线与文字样式";
+    : row {
+      : edit_box { key = "height"; label = "字高:"; edit_width = 12; }
+      : button { key = "pick_h"; label = "图中量取"; width = 12; }
+    }
+    : popup_list { key = "start_style"; label = "起点样式:"; width = 28; }
+  }
+
+  : text { key = "preview"; label = "预览: X=500123.456 / Y=3123456.789"; }
+  spacer;
+  ok_cancel;
+}

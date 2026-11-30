@@ -135,7 +135,7 @@ public static class CadRibbonInstaller
     {
         ("核心功能", new[]
         {
-            new[] { ("通用批量打印", "BPLOT"), ("逐点批量编号", "BNUM") },
+            new[] { ("通用批量打印", "BPLOT"), ("逐点批量编号", "BNUM"), ("坐标引线标注", "BCOORD") },
         }),
         ("工具设置", new[]
         {

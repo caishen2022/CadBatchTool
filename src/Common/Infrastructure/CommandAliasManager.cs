@@ -27,6 +27,7 @@ internal static class CommandAliasManager
     {
         new AliasableCommand("通用批量打印", "BPLOT"),
         new AliasableCommand("逐点批量编号", "BNUM"),
+        new AliasableCommand("坐标引线标注", "BCOORD"),
         new AliasableCommand("快捷键设置", "BPLOT_SHORTCUTS"),
     };
 

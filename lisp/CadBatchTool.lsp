@@ -37,6 +37,15 @@
 (if (not *cbt-plot-desc*)       (setq *cbt-plot-desc*       0))
 (if (not *cbt-plot-pad*)        (setq *cbt-plot-pad*        3))
 
+(if (not *cbt-coord-axis*)      (setq *cbt-coord-axis*      0)) ; 0=CAD原生XY, 1=测量坐标XY互换
+(if (not *cbt-coord-src*)       (setq *cbt-coord-src*       0)) ; 0=WCS, 1=UCS
+(if (not *cbt-coord-scale*)     (setq *cbt-coord-scale*     1.0))
+(if (not *cbt-coord-dec*)       (setq *cbt-coord-dec*       3))
+(if (not *cbt-coord-xpre*)      (setq *cbt-coord-xpre*      "X="))
+(if (not *cbt-coord-ypre*)      (setq *cbt-coord-ypre*      "Y="))
+(if (not *cbt-coord-height*)    (setq *cbt-coord-height*    300.0))
+(if (not *cbt-coord-start*)     (setq *cbt-coord-start*     0)) ; 0=实心箭头, 1=实心圆点, 2=无
+
 ;;; ============================================================================
 ;;; 公共工具函数
 ;;; ============================================================================
@@ -162,6 +171,33 @@
           "    : popup_list { key = \"frame\"; label = \"Frame:\"; width = 28; }"
           "  }"
           "  : text { key = \"preview\"; label = \"Preview: 001 -> 002 -> 003\"; }"
+          "  spacer;"
+          "  ok_cancel;"
+          "}"
+          "cbt_bcoord_dlg : dialog {"
+          "  label = \"Coordinate Leader (BCOORD)\";"
+          "  : boxed_column {"
+          "    label = \"Coordinate & Format\";"
+          "    : popup_list { key = \"axis_mode\"; label = \"Axis Mode:\"; width = 42; }"
+          "    : row {"
+          "      : popup_list { key = \"coord_src\"; label = \"Source:\"; width = 20; }"
+          "      : popup_list { key = \"decimals\"; label = \"Decimals:\"; width = 18; }"
+          "    }"
+          "    : edit_box { key = \"unit_scale\"; label = \"Unit Scale (1 or 0.001):\"; edit_width = 10; }"
+          "    : row {"
+          "      : edit_box { key = \"xprefix\"; label = \"Top Prefix:\"; edit_width = 8; }"
+          "      : edit_box { key = \"yprefix\"; label = \"Bot Prefix:\"; edit_width = 8; }"
+          "    }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"Leader & Text Style\";"
+          "    : row {"
+          "      : edit_box { key = \"height\"; label = \"Height:\"; edit_width = 12; }"
+          "      : button { key = \"pick_h\"; label = \"Pick 2 Pts\"; width = 12; }"
+          "    }"
+          "    : popup_list { key = \"start_style\"; label = \"Start Style:\"; width = 28; }"
+          "  }"
+          "  : text { key = \"preview\"; label = \"Preview: X=500123.456 / Y=3123456.789\"; }"
           "  spacer;"
           "  ok_cancel;"
           "}"
@@ -949,5 +985,313 @@
   (princ)
 )
 
-(princ "\n[CadBatchTool] 已加载！可用命令: BPLOT (通用批量打印) / BNUM (逐点批量编号)\n")
+;;; ============================================================================
+;;; 坐标引线标注 (BCOORD)
+;;; 两点法连续标注：第 1 点选待测点，第 2 点定引线拐点，自动左右拉出经典工程双行横线
+;;; 支持：CAD 原生 XY / 测量坐标 XY 互换、WCS/UCS、单位系数、小数位数、起点样式、撤销(U)
+;;; ============================================================================
+
+;;; 不受 DIMZIN 影响的固定小数位格式化，并消除 -0.000
+(defun cbt:format-fixed (val dec / oldDimzin eps s)
+  (setq dec (max 0 (min 6 dec)))
+  (setq eps (expt 10.0 (- (+ dec 1))))
+  (if (< (abs val) eps) (setq val 0.0))
+  (setq oldDimzin (getvar "DIMZIN"))
+  (setvar "DIMZIN" 0)
+  (setq s (rtos val 2 dec))
+  (setvar "DIMZIN" oldDimzin)
+  s
+)
+
+(defun cbt:format-coord-pair (rawX rawY axisMode unitScale dec xPre yPre / dx dy)
+  (if (<= unitScale 0.0) (setq unitScale 1.0))
+  (if (= axisMode 1)
+    (setq dx (* rawY unitScale) dy (* rawX unitScale))
+    (setq dx (* rawX unitScale) dy (* rawY unitScale))
+  )
+  (list
+    (strcat xPre (cbt:format-fixed dx dec))
+    (strcat yPre (cbt:format-fixed dy dec))
+  )
+)
+
+(defun cbt:bcoord-dialog (/ dclPath dclId res done pickDist)
+  (setq done nil)
+  (while (not done)
+    (setq dclPath (cbt:ensure-dcl))
+    (setq dclId (load_dialog dclPath))
+    (if (or (< dclId 0) (not (new_dialog "cbt_bcoord_dlg" dclId)))
+      (progn (princ "\n无法加载坐标标注对话框。") (setq res 0 done T))
+      (progn
+        (cbt:fill-list "axis_mode"
+          '("CAD 原生坐标 (X=图纸X, Y=图纸Y)" "测量坐标 XY 互换 (X=图纸Y, Y=图纸X)"))
+        (cbt:fill-list "coord_src" '("世界坐标 (WCS)" "当前坐标 (UCS)"))
+        (cbt:fill-list "decimals" '("0 位" "1 位" "2 位" "3 位" "4 位" "5 位" "6 位"))
+        (cbt:fill-list "start_style" '("实心箭头" "实心圆点" "无起点符号"))
+
+        (set_tile "axis_mode"   (itoa *cbt-coord-axis*))
+        (set_tile "coord_src"   (itoa *cbt-coord-src*))
+        (set_tile "decimals"    (itoa *cbt-coord-dec*))
+        (set_tile "unit_scale"  (rtos *cbt-coord-scale* 2 6))
+        (set_tile "xprefix"     *cbt-coord-xpre*)
+        (set_tile "yprefix"     *cbt-coord-ypre*)
+        (set_tile "height"      (rtos *cbt-coord-height* 2 3))
+        (set_tile "start_style" (itoa *cbt-coord-start*))
+
+        (defun cbt:update-coord-preview (/ sc pair)
+          (setq sc (atof (get_tile "unit_scale")))
+          (if (<= sc 0.0) (setq sc 1.0))
+          (setq pair
+            (cbt:format-coord-pair
+              500123.456 3123456.789
+              (atoi (get_tile "axis_mode"))
+              sc
+              (atoi (get_tile "decimals"))
+              (get_tile "xprefix")
+              (get_tile "yprefix")
+            )
+          )
+          (set_tile "preview" (strcat "预览: " (car pair) "  /  " (cadr pair)))
+        )
+        (cbt:update-coord-preview)
+
+        (action_tile "axis_mode"  "(cbt:update-coord-preview)")
+        (action_tile "decimals"   "(cbt:update-coord-preview)")
+        (action_tile "unit_scale" "(cbt:update-coord-preview)")
+        (action_tile "xprefix"    "(cbt:update-coord-preview)")
+        (action_tile "yprefix"    "(cbt:update-coord-preview)")
+
+        (defun cbt:capture-coord-tiles (/ sc h)
+          (setq *cbt-coord-axis*  (atoi (get_tile "axis_mode"))
+                *cbt-coord-src*   (atoi (get_tile "coord_src"))
+                *cbt-coord-dec*   (atoi (get_tile "decimals"))
+                *cbt-coord-xpre*  (get_tile "xprefix")
+                *cbt-coord-ypre*  (get_tile "yprefix")
+                *cbt-coord-start* (atoi (get_tile "start_style")))
+          (setq sc (atof (get_tile "unit_scale")))
+          (if (> sc 0.0) (setq *cbt-coord-scale* sc))
+          (setq h (atof (get_tile "height")))
+          (if (> h 0.0) (setq *cbt-coord-height* h))
+        )
+
+        (action_tile "pick_h" "(cbt:capture-coord-tiles) (done_dialog 2)")
+        (action_tile "accept" "(cbt:capture-coord-tiles) (done_dialog 1)")
+        (action_tile "cancel" "(done_dialog 0)")
+
+        (setq res (start_dialog))
+        (unload_dialog dclId)
+
+        (if (= res 2)
+          (progn
+            (setq pickDist (getdist "\n在图中指定两点距离作为字高: "))
+            (if (and pickDist (> pickDist 0.0))
+              (setq *cbt-coord-height* pickDist)
+            )
+          )
+          (setq done T)
+        )
+      )
+    )
+  )
+  (= res 1)
+)
+
+;;; 绘制经典双行引线坐标标注，返回新建图元名列表
+(defun cbt:create-coord-leader (p1Ucs p2Ucs / p1Wcs rawX rawY pair topLine botLine
+                                h rot goRight dir topW botW maxW marginX gapY landingLen
+                                p3Ucs p2Wcs p3Wcs textStartX topPosW botPosW
+                                ents txtTop txtBot boxTop boxBot segLen aLen aWid ux uy tip tail r d)
+  (setq p1Wcs (trans p1Ucs 1 0))
+  (if (= *cbt-coord-src* 1)
+    (setq rawX (car p1Ucs) rawY (cadr p1Ucs))
+    (setq rawX (car p1Wcs) rawY (cadr p1Wcs))
+  )
+  (setq pair (cbt:format-coord-pair rawX rawY *cbt-coord-axis* *cbt-coord-scale*
+                                    *cbt-coord-dec* *cbt-coord-xpre* *cbt-coord-ypre*))
+  (setq topLine (car pair) botLine (cadr pair))
+  (setq h *cbt-coord-height*)
+  (setq rot (angle '(0.0 0.0 0.0) (trans '(1.0 0.0 0.0) 1 0 T)))
+  (setq goRight (>= (car p2Ucs) (- (car p1Ucs) 1e-6)))
+  (setq dir (if goRight 1.0 -1.0))
+  (setq ents '())
+
+  ;; 先按字符长度估算宽度，待创建文字后再用 textbox 校准
+  (setq topW (* (max 2 (strlen topLine)) h 0.68)
+        botW (* (max 2 (strlen botLine)) h 0.68))
+  (setq boxTop (textbox (list '(0 . "TEXT") (cons 40 h) (cons 1 topLine))))
+  (if boxTop (setq topW (- (car (cadr boxTop)) (car (car boxTop)))))
+  (setq boxBot (textbox (list '(0 . "TEXT") (cons 40 h) (cons 1 botLine))))
+  (if boxBot (setq botW (- (car (cadr boxBot)) (car (car boxBot)))))
+
+  (setq maxW (max topW botW)
+        marginX (* h 0.25)
+        gapY (* h 0.25)
+        landingLen (max (+ maxW (* marginX 2.2)) (* h 3.0)))
+
+  (setq p3Ucs (list (+ (car p2Ucs) (* dir landingLen)) (cadr p2Ucs) (caddr p2Ucs)))
+  (setq p2Wcs (trans p2Ucs 1 0)
+        p3Wcs (trans p3Ucs 1 0))
+
+  ;; 1. 引线主折线 (P1 -> P2 -> P3)
+  (setq ents
+    (cons
+      (entmakex
+        (list
+          '(0 . "LWPOLYLINE")
+          '(100 . "AcDbEntity")
+          '(100 . "AcDbPolyline")
+          '(90 . 3)
+          '(70 . 0)
+          (list 10 (car p1Wcs) (cadr p1Wcs))
+          (list 10 (car p2Wcs) (cadr p2Wcs))
+          (list 10 (car p3Wcs) (cadr p3Wcs))
+        )
+      )
+      ents
+    )
+  )
+
+  ;; 2. 起点符号 (0=实心箭头, 1=实心圆点, 2=无)
+  (cond
+    ((= *cbt-coord-start* 0)
+      (setq segLen (distance (list (car p1Wcs) (cadr p1Wcs)) (list (car p2Wcs) (cadr p2Wcs))))
+      (if (> segLen 1e-6)
+        (progn
+          (setq aLen (min (* h 0.95) (* segLen 0.5))
+                aWid (* aLen 0.34)
+                ux (/ (- (car p2Wcs) (car p1Wcs)) segLen)
+                uy (/ (- (cadr p2Wcs) (cadr p1Wcs)) segLen)
+                tip (list (car p1Wcs) (cadr p1Wcs))
+                tail (list (+ (car p1Wcs) (* ux aLen)) (+ (cadr p1Wcs) (* uy aLen))))
+          (setq ents
+            (cons
+              (entmakex
+                (list
+                  '(0 . "LWPOLYLINE")
+                  '(100 . "AcDbEntity")
+                  '(100 . "AcDbPolyline")
+                  '(90 . 2)
+                  '(70 . 0)
+                  (cons 10 tip)
+                  '(40 . 0.0)
+                  (cons 41 aWid)
+                  (cons 10 tail)
+                  '(40 . 0.0)
+                  '(41 . 0.0)
+                )
+              )
+              ents
+            )
+          )
+        )
+      )
+    )
+    ((= *cbt-coord-start* 1)
+      (setq d (* h 0.36) r (* d 0.25))
+      (setq ents
+        (cons
+          (entmakex
+            (list
+              '(0 . "LWPOLYLINE")
+              '(100 . "AcDbEntity")
+              '(100 . "AcDbPolyline")
+              '(90 . 2)
+              '(70 . 1)
+              (list 10 (- (car p1Wcs) r) (cadr p1Wcs))
+              (cons 40 (* d 0.5))
+              (cons 41 (* d 0.5))
+              '(42 . 1.0)
+              (list 10 (+ (car p1Wcs) r) (cadr p1Wcs))
+              (cons 40 (* d 0.5))
+              (cons 41 (* d 0.5))
+              '(42 . 1.0)
+            )
+          )
+          ents
+        )
+      )
+    )
+  )
+
+  ;; 3. 上行与下行文字（左对齐于横线区间内）
+  (setq textStartX (if goRight (+ (car p2Ucs) marginX) (+ (car p3Ucs) marginX)))
+  (setq topPosW (trans (list textStartX (+ (cadr p2Ucs) gapY) (caddr p2Ucs)) 1 0)
+        botPosW (trans (list textStartX (- (cadr p2Ucs) gapY h) (caddr p2Ucs)) 1 0))
+
+  (setq txtTop
+    (entmakex
+      (list
+        '(0 . "TEXT")
+        (cons 10 topPosW)
+        (cons 40 h)
+        (cons 1 topLine)
+        (cons 50 rot)
+      )
+    )
+  )
+  (setq txtBot
+    (entmakex
+      (list
+        '(0 . "TEXT")
+        (cons 10 botPosW)
+        (cons 40 h)
+        (cons 1 botLine)
+        (cons 50 rot)
+      )
+    )
+  )
+  (if txtTop (setq ents (cons txtTop ents)))
+  (if txtBot (setq ents (cons txtBot ents)))
+  ents
+)
+
+(defun c:BCOORD (/ undoStack loop modeTag p1 p2 created lastGroup e)
+  (if (not (cbt:bcoord-dialog))
+    (princ "\n已取消坐标标注。")
+    (progn
+      (setq undoStack '() loop T)
+      (while loop
+        (setq modeTag (if (= *cbt-coord-axis* 1) "测量XY互换" "CAD原生XY"))
+        (initget "U S")
+        (setq p1 (getpoint (strcat "\n指定待标注坐标点 (" modeTag ") [撤销(U)/设置(S)] <结束>: ")))
+        (cond
+          ((null p1)
+            (setq loop nil)
+          )
+          ((= p1 "U")
+            (if undoStack
+              (progn
+                (setq lastGroup (car undoStack)
+                      undoStack (cdr undoStack))
+                (foreach e lastGroup
+                  (if (and e (entget e)) (entdel e))
+                )
+                (princ (strcat "\n已撤销上一个坐标标注（剩余 " (itoa (length undoStack)) " 处）。"))
+              )
+              (princ "\n没有可撤销的坐标标注。")
+            )
+          )
+          ((= p1 "S")
+            (cbt:bcoord-dialog)
+          )
+          ((listp p1)
+            (setq p2 (getpoint p1 "\n指定引线拐点位置: "))
+            (if (listp p2)
+              (progn
+                (setq created (cbt:create-coord-leader p1 p2))
+                (if created
+                  (setq undoStack (cons created undoStack))
+                )
+              )
+            )
+          )
+        )
+      )
+      (princ (strcat "\n坐标引线标注完成，共标注 " (itoa (length undoStack)) " 处。"))
+    )
+  )
+  (princ)
+)
+
+(princ "\n[CadBatchTool] 已加载！可用命令: BPLOT (通用批量打印) / BNUM (逐点批量编号) / BCOORD (坐标引线标注)\n")
 (princ)

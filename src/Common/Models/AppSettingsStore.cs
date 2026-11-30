@@ -72,6 +72,9 @@ public sealed class AppSettings
     /// <summary>图纸内逐点批量编号（BNUM）配置。</summary>
     public TextNumberingOptions TextNumbering { get; set; } = new();
 
+    /// <summary>图纸内坐标引线标注（BCOORD）配置。</summary>
+    public CoordLabelOptions CoordLabel { get; set; } = new();
+
     public List<double> CustomScales { get; set; } = new();
     public List<double> RemovedBuiltInScales { get; set; } = new();
     public Dictionary<string, string> CommandAliases { get; set; } = new();
@@ -190,6 +193,9 @@ public static class AppSettingsStore
 
         settings.TextNumbering ??= new TextNumberingOptions();
         settings.TextNumbering.Normalize();
+
+        settings.CoordLabel ??= new CoordLabelOptions();
+        settings.CoordLabel.Normalize();
 
         settings.CommandAliases = CommandAliasManager.NormalizeAliases(settings.CommandAliases);
         settings.RemovedBuiltInScales = NormalizeRemovedBuiltInScales(settings.RemovedBuiltInScales);

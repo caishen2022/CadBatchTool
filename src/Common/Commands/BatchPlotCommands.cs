@@ -66,6 +66,18 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
         BatchNumberCommands.Execute(doc);
     }
 
+    [CommandMethod("BCOORD")]
+    public void BatchCoordLabel()
+    {
+        var doc = CadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null)
+        {
+            return;
+        }
+
+        CoordLabelCommands.Execute(doc);
+    }
+
     [CommandMethod("_CBT_INTERNAL_PREVIEW", CommandFlags.NoHistory)]
     public void InternalPreview()
     {

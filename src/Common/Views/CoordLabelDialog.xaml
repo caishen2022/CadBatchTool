@@ -1,0 +1,129 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ZwcadBatchPlot.CoordLabelDialog"
+        Title="坐标引线标注 (BCOORD)"
+        Width="470" SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen"
+        Background="{x:Static SystemColors.ControlBrush}"
+        FontFamily="Microsoft YaHei UI"
+        FontSize="11"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="WpfUi.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <StackPanel Margin="14,12,14,14">
+        <GroupBox Header="坐标系与数值格式" Padding="10,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="74" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="74" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="30" />
+                    <RowDefinition Height="30" />
+                    <RowDefinition Height="30" />
+                    <RowDefinition Height="30" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="坐标模式:" VerticalAlignment="Center" />
+                <ComboBox x:Name="_axisModeCombo" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="4"
+                          Height="24" VerticalContentAlignment="Center" SelectionChanged="Combo_Changed">
+                    <ComboBoxItem Content="CAD 原生坐标 (X=图纸X，Y=图纸Y)" />
+                    <ComboBoxItem Content="测量坐标 XY 互换 (X=图纸Y，Y=图纸X)" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="坐标来源:" VerticalAlignment="Center" />
+                <ComboBox x:Name="_coordSourceCombo" Grid.Row="1" Grid.Column="1" Height="24"
+                          VerticalContentAlignment="Center" SelectionChanged="Combo_Changed">
+                    <ComboBoxItem Content="世界坐标 (WCS)" />
+                    <ComboBoxItem Content="当前坐标 (UCS)" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="1" Grid.Column="3" Text="小数位数:" VerticalAlignment="Center" />
+                <ComboBox x:Name="_decimalsCombo" Grid.Row="1" Grid.Column="4" Height="24"
+                          VerticalContentAlignment="Center" SelectionChanged="Combo_Changed" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="单位系数:" VerticalAlignment="Center" />
+                <ComboBox x:Name="_unitScaleCombo" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="4"
+                          Height="24" IsEditable="True" VerticalContentAlignment="Center"
+                          SelectionChanged="Combo_Changed"
+                          TextBoxBase.TextChanged="Input_Changed"
+                          ToolTip="乘以图纸坐标的系数：1=原值，0.001=毫米转米，1000=米转毫米" />
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="上行前缀:" VerticalAlignment="Center" />
+                <TextBox x:Name="_xPrefixBox" Grid.Row="3" Grid.Column="1" Height="24"
+                         VerticalContentAlignment="Center" TextChanged="Input_Changed" />
+
+                <TextBlock Grid.Row="3" Grid.Column="3" Text="下行前缀:" VerticalAlignment="Center" />
+                <TextBox x:Name="_yPrefixBox" Grid.Row="3" Grid.Column="4" Height="24"
+                         VerticalContentAlignment="Center" TextChanged="Input_Changed" />
+            </Grid>
+        </GroupBox>
+
+        <GroupBox Header="引线与文字样式" Padding="10,8" Margin="0,8,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="74" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="82" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="30" />
+                    <RowDefinition Height="30" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="字高:" VerticalAlignment="Center" />
+                <TextBox x:Name="_heightBox" Grid.Row="0" Grid.Column="1" Height="24"
+                         VerticalContentAlignment="Center" Margin="0,0,6,0" />
+                <Button x:Name="_pickHeightBtn" Grid.Row="0" Grid.Column="2" Content="图中量取"
+                        Style="{StaticResource PluginButtonStyle}" Height="24"
+                        Click="PickHeight_Click"
+                        ToolTip="回到 CAD 指定两点距离作为字高" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="起点样式:" VerticalAlignment="Center" />
+                <ComboBox x:Name="_startStyleCombo" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                          Height="24" VerticalContentAlignment="Center">
+                    <ComboBoxItem Content="实心箭头" />
+                    <ComboBoxItem Content="实心圆点" />
+                    <ComboBoxItem Content="无起点符号" />
+                </ComboBox>
+            </Grid>
+        </GroupBox>
+
+        <Border Background="#F4F6F9" BorderBrush="#D0D7DE" BorderThickness="1" CornerRadius="3"
+                Padding="12,8" Margin="0,10,0,0">
+            <StackPanel>
+                <TextBlock Text="经典双行引线预览（示例图纸点 X=500123.456, Y=3123456.789）："
+                           Foreground="#57606A" FontSize="10.5" />
+                <StackPanel Margin="12,6,0,2" HorizontalAlignment="Left">
+                    <TextBlock x:Name="_previewTopText" FontWeight="SemiBold" FontSize="12"
+                               Foreground="#0969DA" />
+                    <Rectangle Height="1.5" Fill="#0969DA" Margin="0,2,0,2" />
+                    <TextBlock x:Name="_previewBottomText" FontWeight="SemiBold" FontSize="12"
+                               Foreground="#0969DA" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="取消" MinWidth="78" Height="26" Margin="0,0,8,0"
+                    Style="{StaticResource PluginButtonStyle}" IsCancel="True"
+                    Click="Cancel_Click" />
+            <Button Content="开始两点标注" MinWidth="104" Height="26"
+                    Style="{StaticResource PluginButtonStyle}" IsDefault="True"
+                    Background="#0078D7" Foreground="White" BorderBrush="#005FAA"
+                    Click="Confirm_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>

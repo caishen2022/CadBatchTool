@@ -55,10 +55,14 @@
                         Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
                         Click="ClearRows_Click" />
                 <Rectangle Width="1" Height="16" Fill="#CDD2D8" Margin="4,0,10,0" VerticalAlignment="Center" />
-                <Button x:Name="_batchNumberBtn" Content="逐点编号 (BNUM)" MinWidth="118" Height="26"
+                <Button x:Name="_batchNumberBtn" Content="逐点编号 (BNUM)" MinWidth="114" Height="26"
                         Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
                         Click="BatchNumber_Click"
                         ToolTip="启动图纸内逐点批量编号工具（支持递增/递减、步长、补零、前后缀与圆圈/方框）。" />
+                <Button x:Name="_coordLabelBtn" Content="坐标标注 (BCOORD)" MinWidth="126" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Click="CoordLabel_Click"
+                        ToolTip="启动经典工程双行引线坐标标注工具（两点法连续点击标注，支持 XY 互换与单位换算）。" />
                 <Button x:Name="_sortSettingsBtn" Content="排序设置" MinWidth="78" Height="26"
                         Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
                         Click="SortSettings_Click"
