@@ -787,6 +787,26 @@ public sealed partial class RectangleBatchPlotForm : Window
         }
     }
 
+    private void LengthAreaStat_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPrinting) return;
+        Hide();
+        try
+        {
+            CadWindowFocus.ActivateCadWindow();
+            LengthAreaStatCommands.Execute(_document);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("长度与面积统计执行失败：\n" + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            Show();
+            Activate();
+        }
+    }
+
     private void SortSettings_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new SortOrderDialog(_settings.SortOrderHorizontalFirst) { Owner = this };

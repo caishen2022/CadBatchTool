@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="ZwcadBatchPlot.RectangleBatchPlotForm"
         Title="CAD 通用批量打印 (BPLOT)"
-        Width="940" Height="580"
-        MinWidth="800" MinHeight="500"
+        Width="980" Height="580"
+        MinWidth="880" MinHeight="500"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize"
         Background="{x:Static SystemColors.ControlBrush}"
@@ -42,36 +42,41 @@
         <StackPanel DockPanel.Dock="Top" Margin="10,8,10,4">
             <!-- 第 1 行：扫描与工具操作 -->
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="_scanObjectsBtn" Content="框选图框扫描" MinWidth="104" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                <Button x:Name="_scanObjectsBtn" Content="框选扫描" MinWidth="82" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Background="#EBF3FC" BorderBrush="#7EB4EA"
                         Click="ScanSelectedObjects_Click"
                         ToolTip="在 CAD 中框选或点选矩形图框（自动识别闭合多段线、四直线矩形、块参照外框）；未拾取时右键可选扫描范围。" />
-                <Button x:Name="_scanCurrentBtn" Content="扫描当前图" MinWidth="92" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                <Button x:Name="_scanCurrentBtn" Content="扫描当前图" MinWidth="84" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Click="ScanCurrentDrawing_Click"
                         ToolTip="扫描当前模型/布局中的全部矩形图框。" />
-                <Button x:Name="_clearBtn" Content="清空清单" MinWidth="80" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                <Button x:Name="_clearBtn" Content="清空" MinWidth="54" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,4,0"
                         Click="ClearRows_Click" />
-                <Rectangle Width="1" Height="16" Fill="#CDD2D8" Margin="4,0,10,0" VerticalAlignment="Center" />
-                <Button x:Name="_batchNumberBtn" Content="逐点编号 (BNUM)" MinWidth="114" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                <Rectangle Width="1" Height="16" Fill="#CDD2D8" Margin="4,0,8,0" VerticalAlignment="Center" />
+                <Button x:Name="_batchNumberBtn" Content="逐点编号" MinWidth="76" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Click="BatchNumber_Click"
-                        ToolTip="启动图纸内逐点批量编号工具（支持递增/递减、步长、补零、前后缀与圆圈/方框）。" />
-                <Button x:Name="_coordLabelBtn" Content="坐标标注 (BCOORD)" MinWidth="126" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        ToolTip="启动图纸内逐点批量编号工具 (BNUM)（支持递增/递减、步长、补零、前后缀与圆圈/方框）。" />
+                <Button x:Name="_coordLabelBtn" Content="坐标标注" MinWidth="76" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Click="CoordLabel_Click"
-                        ToolTip="启动经典工程双行引线坐标标注工具（两点法连续点击标注，支持 XY 互换与单位换算）。" />
-                <Button x:Name="_sortSettingsBtn" Content="排序设置" MinWidth="78" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        ToolTip="启动经典工程双行引线坐标标注工具 (BCOORD)（两点法连续点击标注，支持 XY 互换与单位换算）。" />
+                <Button x:Name="_statBtn" Content="长度面积" MinWidth="76" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
+                        Click="LengthAreaStat_Click"
+                        ToolTip="长度与闭合面积统计 (BSTAT)：框选曲线/闭合图形统计总长度、闭合总面积与按图层分类明细。" />
+                <Rectangle Width="1" Height="16" Fill="#CDD2D8" Margin="3,0,8,0" VerticalAlignment="Center" />
+                <Button x:Name="_sortSettingsBtn" Content="排序设置" MinWidth="72" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Click="SortSettings_Click"
                         ToolTip="切换从左到右或从上到下的空间排列顺序。" />
-                <Button x:Name="_scaleSettingsBtn" Content="比例与识别设置" MinWidth="104" Height="26"
-                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                <Button x:Name="_scaleSettingsBtn" Content="比例设置" MinWidth="72" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,5,0"
                         Click="ScaleSettings_Click"
                         ToolTip="管理标准比例库、纸张匹配容差、四直线矩形识别与打印选项。" />
-                <Button x:Name="_uninstallBtn" Content="卸载插件" MinWidth="74" Height="26"
+                <Button x:Name="_uninstallBtn" Content="卸载插件" MinWidth="70" Height="26"
                         Style="{StaticResource PluginButtonStyle}"
                         Foreground="#C42B1C"
                         Click="UninstallPlugin_Click"

@@ -114,6 +114,7 @@ public static class CadMenuInstaller
             AddMenuItem(menu, "通用批量打印 (BPLOT)", "BPLOT");
             AddMenuItem(menu, "逐点批量编号 (BNUM)", "BNUM");
             AddMenuItem(menu, "坐标引线标注 (BCOORD)", "BCOORD");
+            AddMenuItem(menu, "长度面积统计 (BSTAT)", "BSTAT");
             AddSeparator(menu);
             // 工具与加载管理
             AddMenuItem(menu, "快捷键设置", "BPLOT_SHORTCUTS");

@@ -119,6 +119,67 @@ public sealed class CoordLabelOptions
     }
 }
 
+/// <summary>长度与面积统计（BSTAT）单位预设。</summary>
+public enum StatUnitPreset
+{
+    /// <summary>原值输出（长度×1，面积×1）。</summary>
+    Raw = 0,
+    /// <summary>毫米转米（长度×0.001，面积×1e-6）。</summary>
+    MillimeterToMeter = 1,
+    /// <summary>厘米转米（长度×0.01，面积×1e-4）。</summary>
+    CentimeterToMeter = 2
+}
+
+/// <summary>长度与闭合面积统计（BSTAT）配置。</summary>
+public sealed class LengthAreaStatOptions
+{
+    public StatUnitPreset UnitPreset { get; set; } = StatUnitPreset.Raw;
+    public int DecimalPlaces { get; set; } = 3;
+    public double WriteTextHeight { get; set; } = 3d;
+    public bool IncludeLayerBreakdownWhenWriting { get; set; }
+
+    public double LengthFactor => UnitPreset switch
+    {
+        StatUnitPreset.MillimeterToMeter => 0.001d,
+        StatUnitPreset.CentimeterToMeter => 0.01d,
+        _ => 1.0d
+    };
+
+    public double AreaFactor => LengthFactor * LengthFactor;
+
+    public string LengthUnitSuffix => UnitPreset switch
+    {
+        StatUnitPreset.MillimeterToMeter => " m",
+        StatUnitPreset.CentimeterToMeter => " m",
+        _ => ""
+    };
+
+    public string AreaUnitSuffix => UnitPreset switch
+    {
+        StatUnitPreset.MillimeterToMeter => " m²",
+        StatUnitPreset.CentimeterToMeter => " m²",
+        _ => ""
+    };
+
+    public LengthAreaStatOptions Clone() => new()
+    {
+        UnitPreset = UnitPreset,
+        DecimalPlaces = DecimalPlaces,
+        WriteTextHeight = WriteTextHeight,
+        IncludeLayerBreakdownWhenWriting = IncludeLayerBreakdownWhenWriting
+    };
+
+    public void Normalize()
+    {
+        if (!Enum.IsDefined(typeof(StatUnitPreset), UnitPreset))
+            UnitPreset = StatUnitPreset.Raw;
+        if (DecimalPlaces < 0 || DecimalPlaces > 6)
+            DecimalPlaces = 3;
+        if (WriteTextHeight <= 0d || double.IsNaN(WriteTextHeight) || double.IsInfinity(WriteTextHeight))
+            WriteTextHeight = 3d;
+    }
+}
+
 /// <summary>
 /// 统一编号规则配置（供 PDF 批量输出命名与图纸内逐点批量编号共用）。
 /// 支持自定义起始值、递增/递减、步长、补零位数、前缀与后缀。

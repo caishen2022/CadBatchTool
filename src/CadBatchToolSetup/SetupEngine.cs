@@ -12,8 +12,8 @@ namespace CadBatchToolSetup;
 public static class SetupEngine
 {
     public const string AppKeyName = "CadBatchTool";
-    public const string DisplayName = "CadBatchTool - AutoCAD 批量打印、批量编号与坐标标注插件";
-    public const string AppVersion = "1.2.0";
+    public const string DisplayName = "CadBatchTool - AutoCAD 批量打印、编号、坐标标注与长度面积统计插件";
+    public const string AppVersion = "1.3.0";
     private const string PayloadResourceName = "CadBatchToolSetup.Payload.zip";
 
     public static string DefaultInstallDir =>

@@ -1,7 +1,7 @@
 <Window x:Class="CadBatchToolSetup.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CadBatchTool 安装与卸载程序 v1.2.0"
+        Title="CadBatchTool 安装与卸载程序 v1.3.0"
         Width="600" Height="520"
         MinWidth="540" MinHeight="460"
         WindowStartupLocation="CenterScreen"
@@ -14,11 +14,11 @@
         <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D0D7DE" BorderThickness="1"
                 CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="CadBatchTool — AutoCAD 批打 · 编号 · 坐标标注"
+                <TextBlock Text="CadBatchTool — AutoCAD 批打 · 编号 · 坐标标注 · 长度面积统计"
                            FontSize="16" FontWeight="Bold" Foreground="#1F2328" />
                 <TextBlock Text="一键安装后，启动 AutoCAD 自动加载插件并保持「CAD批打编号」菜单栏与功能区（支持 AutoCAD 2004–2024）。"
                            Margin="0,4,0,0" Foreground="#57606A" TextWrapping="Wrap" FontSize="11.5" />
-                <TextBlock Text="核心命令：BPLOT（通用批量打印） · BNUM（逐点批量编号） · BCOORD（坐标引线标注） · BPLOT_UNINSTALL（卸载插件）"
+                <TextBlock Text="核心命令：BPLOT（批量打印） · BNUM（逐点编号） · BCOORD（坐标标注） · BSTAT（长度面积统计） · BPLOT_UNINSTALL（卸载）"
                            Margin="0,4,0,0" Foreground="#0969DA" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
         </Border>

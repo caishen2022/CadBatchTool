@@ -75,6 +75,9 @@ public sealed class AppSettings
     /// <summary>图纸内坐标引线标注（BCOORD）配置。</summary>
     public CoordLabelOptions CoordLabel { get; set; } = new();
 
+    /// <summary>长度与闭合面积统计（BSTAT）配置。</summary>
+    public LengthAreaStatOptions LengthAreaStat { get; set; } = new();
+
     public List<double> CustomScales { get; set; } = new();
     public List<double> RemovedBuiltInScales { get; set; } = new();
     public Dictionary<string, string> CommandAliases { get; set; } = new();
@@ -196,6 +199,9 @@ public static class AppSettingsStore
 
         settings.CoordLabel ??= new CoordLabelOptions();
         settings.CoordLabel.Normalize();
+
+        settings.LengthAreaStat ??= new LengthAreaStatOptions();
+        settings.LengthAreaStat.Normalize();
 
         settings.CommandAliases = CommandAliasManager.NormalizeAliases(settings.CommandAliases);
         settings.RemovedBuiltInScales = NormalizeRemovedBuiltInScales(settings.RemovedBuiltInScales);

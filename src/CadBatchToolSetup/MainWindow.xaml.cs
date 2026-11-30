@@ -93,7 +93,7 @@ public partial class MainWindow : Window
         {
             SetupEngine.Install(selected, AppendLog);
             MessageBox.Show(
-                "安装成功！\n\n请重新启动 AutoCAD，插件将自动加载并显示「CAD批打编号」菜单栏与功能区。\n\n可用命令：\n• BPLOT — 通用批量打印\n• BNUM — 逐点批量编号\n• BCOORD — 坐标引线标注\n• BPLOT_UNINSTALL — 卸载插件",
+                "安装成功！\n\n请重新启动 AutoCAD，插件将自动加载并显示「CAD批打编号」菜单栏与功能区。\n\n可用命令：\n• BPLOT — 通用批量打印\n• BNUM — 逐点批量编号\n• BCOORD — 坐标引线标注\n• BSTAT — 长度与闭合面积统计\n• BPLOT_UNINSTALL — 卸载插件",
                 Title,
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

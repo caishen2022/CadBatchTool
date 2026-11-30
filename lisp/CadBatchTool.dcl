@@ -102,3 +102,34 @@ cbt_bcoord_dlg : dialog {
   spacer;
   ok_cancel;
 }
+
+cbt_bstat_dlg : dialog {
+  label = "长度与闭合面积统计 (BSTAT - AutoLISP)";
+  : boxed_column {
+    label = "统计汇总";
+    : text { key = "sum_cnt"; label = "共统计 0 个对象"; }
+    : text { key = "sum_len"; label = "线段总长度: 0.000"; }
+    : text { key = "sum_area"; label = "闭合总面积: 0.000"; }
+  }
+
+  : row {
+    : popup_list { key = "unit"; label = "单位换算:"; width = 32; }
+    : popup_list { key = "dec"; label = "小数位:"; width = 14; }
+  }
+
+  : boxed_column {
+    label = "按图层分类明细";
+    : list_box { key = "layers"; width = 62; height = 9; }
+  }
+
+  : row {
+    : edit_box { key = "height"; label = "写入字高:"; edit_width = 8; }
+    : toggle { key = "with_layers"; label = "写入图纸含图层明细"; }
+  }
+
+  : row {
+    : button { key = "reselect"; label = "重新框选"; width = 12; }
+    : button { key = "write_dwg"; label = "写入图纸..."; width = 14; is_default = true; }
+    : button { key = "cancel"; label = "关闭"; width = 10; is_cancel = true; }
+  }
+}

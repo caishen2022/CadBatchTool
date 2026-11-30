@@ -46,6 +46,11 @@
 (if (not *cbt-coord-height*)    (setq *cbt-coord-height*    300.0))
 (if (not *cbt-coord-start*)     (setq *cbt-coord-start*     0)) ; 0=实心箭头, 1=实心圆点, 2=无
 
+(if (not *cbt-stat-unit*)       (setq *cbt-stat-unit*       0)) ; 0=原值, 1=mm->m, 2=cm->m
+(if (not *cbt-stat-dec*)        (setq *cbt-stat-dec*        3))
+(if (not *cbt-stat-height*)     (setq *cbt-stat-height*     3.0))
+(if (not *cbt-stat-with-lay*)   (setq *cbt-stat-with-lay*   0))
+
 ;;; ============================================================================
 ;;; 公共工具函数
 ;;; ============================================================================
@@ -200,6 +205,32 @@
           "  : text { key = \"preview\"; label = \"Preview: X=500123.456 / Y=3123456.789\"; }"
           "  spacer;"
           "  ok_cancel;"
+          "}"
+          "cbt_bstat_dlg : dialog {"
+          "  label = \"Length & Area Statistics (BSTAT)\";"
+          "  : boxed_column {"
+          "    label = \"Summary\";"
+          "    : text { key = \"sum_cnt\"; label = \"Objects: 0\"; }"
+          "    : text { key = \"sum_len\"; label = \"Total Length: 0.000\"; }"
+          "    : text { key = \"sum_area\"; label = \"Closed Area: 0.000\"; }"
+          "  }"
+          "  : row {"
+          "    : popup_list { key = \"unit\"; label = \"Unit:\"; width = 32; }"
+          "    : popup_list { key = \"dec\"; label = \"Decimals:\"; width = 14; }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"By Layer\";"
+          "    : list_box { key = \"layers\"; width = 62; height = 9; }"
+          "  }"
+          "  : row {"
+          "    : edit_box { key = \"height\"; label = \"Text H:\"; edit_width = 8; }"
+          "    : toggle { key = \"with_layers\"; label = \"Include layer list\"; }"
+          "  }"
+          "  : row {"
+          "    : button { key = \"reselect\"; label = \"Reselect\"; width = 12; }"
+          "    : button { key = \"write_dwg\"; label = \"Write to CAD\"; width = 14; is_default = true; }"
+          "    : button { key = \"cancel\"; label = \"Close\"; width = 10; is_cancel = true; }"
+          "  }"
           "}"
         )
         (write-line line fp)
@@ -1294,6 +1325,273 @@
 )
 
 ;;; ============================================================================
+;;; 长度与闭合面积统计 (BSTAT)
+;;; 框选曲线与闭合图形（直线/多段线/圆弧/圆/椭圆/样条/面域/填充），
+;;; 汇总总长度、闭合总面积与按图层分类明细，支持单位换算、小数位调整与写入图纸
+;;; ============================================================================
+
+(defun cbt:stat-factors (unitIdx)
+  (cond
+    ((= unitIdx 1) (list 0.001 1e-6 " m" " m^2"))
+    ((= unitIdx 2) (list 0.01  1e-4 " m" " m^2"))
+    (T             (list 1.0   1.0  ""   ""))
+  )
+)
+
+(defun cbt:is-closed-curve (ent etype obj / pStart pEnd)
+  (cond
+    ((= etype "CIRCLE") T)
+    ((or (= etype "ELLIPSE") (= etype "SPLINE") (= etype "LWPOLYLINE") (= etype "POLYLINE"))
+      (if (vlax-curve-isclosed ent)
+        T
+        (progn
+          (setq pStart (vl-catch-all-apply 'vlax-curve-getstartpoint (list ent))
+                pEnd   (vl-catch-all-apply 'vlax-curve-getendpoint   (list ent)))
+          (and (listp pStart) (listp pEnd) (< (distance pStart pEnd) 1e-4))
+        )
+      )
+    )
+    (T nil)
+  )
+)
+
+;;; 返回 (list totalCount totalLen closedCount totalArea layerList)
+;;; layerList 每项格式: (list layerName objCnt len closedCnt area)
+(defun cbt:compute-stat (ss / i ent ed etype lay obj endParam len area hasLen hasArea
+                            totalCnt totalLen closedCnt totalArea layerMap entry)
+  (setq totalCnt 0 totalLen 0.0 closedCnt 0 totalArea 0.0 layerMap '() i 0)
+  (while (< i (sslength ss))
+    (setq ent (ssname ss i)
+          ed (entget ent)
+          etype (cdr (assoc 0 ed))
+          lay (cdr (assoc 8 ed))
+          obj (vlax-ename->vla-object ent)
+          hasLen nil hasArea nil len 0.0 area 0.0)
+    (if (or (= etype "LINE") (= etype "LWPOLYLINE") (= etype "POLYLINE")
+            (= etype "ARC") (= etype "CIRCLE") (= etype "ELLIPSE") (= etype "SPLINE"))
+      (progn
+        (setq endParam (vl-catch-all-apply 'vlax-curve-getendparam (list ent)))
+        (if (numberp endParam)
+          (progn
+            (setq len (vl-catch-all-apply 'vlax-curve-getdistatparam (list ent endParam)))
+            (if (and (numberp len) (>= len 0.0))
+              (setq hasLen T)
+              (setq len 0.0)
+            )
+          )
+        )
+        (if (cbt:is-closed-curve ent etype obj)
+          (progn
+            (setq area (vl-catch-all-apply 'vlax-curve-getarea (list ent)))
+            (if (and (numberp area) (> (abs area) 0.0))
+              (setq area (abs area) hasArea T)
+              (setq area 0.0)
+            )
+          )
+        )
+      )
+      (if (or (= etype "REGION") (= etype "HATCH"))
+        (progn
+          (setq area (vl-catch-all-apply 'vla-get-area (list obj)))
+          (if (and (numberp area) (> (abs area) 0.0))
+            (setq area (abs area) hasArea T)
+            (setq area 0.0)
+          )
+        )
+      )
+    )
+    (if (or hasLen hasArea)
+      (progn
+        (setq totalCnt (1+ totalCnt))
+        (if hasLen  (setq totalLen (+ totalLen len)))
+        (if hasArea (setq closedCnt (1+ closedCnt) totalArea (+ totalArea area)))
+        (setq entry (assoc lay layerMap))
+        (if entry
+          (setq layerMap
+            (subst
+              (list lay
+                    (1+ (nth 1 entry))
+                    (+ (nth 2 entry) (if hasLen len 0.0))
+                    (+ (nth 3 entry) (if hasArea 1 0))
+                    (+ (nth 4 entry) (if hasArea area 0.0)))
+              entry
+              layerMap
+            )
+          )
+          (setq layerMap
+            (cons
+              (list lay 1 (if hasLen len 0.0) (if hasArea 1 0) (if hasArea area 0.0))
+              layerMap
+            )
+          )
+        )
+      )
+    )
+    (setq i (1+ i))
+  )
+  (setq layerMap
+    (vl-sort layerMap '(lambda (a b) (> (nth 2 a) (nth 2 b))))
+  )
+  (list totalCnt totalLen closedCnt totalArea layerMap)
+)
+
+(defun cbt:write-stat-to-dwg (ptUcs statData / fac lf af lu au dec h ptWcs rot lines textBody item)
+  (setq fac (cbt:stat-factors *cbt-stat-unit*)
+        lf (nth 0 fac) af (nth 1 fac) lu (nth 2 fac) au (nth 3 fac)
+        dec *cbt-stat-dec*
+        h *cbt-stat-height*
+        ptWcs (trans ptUcs 1 0)
+        rot (angle '(0.0 0.0 0.0) (trans '(1.0 0.0 0.0) 1 0 T)))
+  (setq lines
+    (list
+      (strcat "总长度: " (cbt:format-fixed (* (nth 1 statData) lf) dec) lu
+              " (共 " (itoa (nth 0 statData)) " 个对象)")
+      (strcat "闭合面积: " (cbt:format-fixed (* (nth 3 statData) af) dec) au
+              " (闭合 " (itoa (nth 2 statData)) " 个)")
+    )
+  )
+  (if (= *cbt-stat-with-lay* 1)
+    (progn
+      (setq lines (append lines (list "--- 按图层明细 ---")))
+      (foreach item (nth 4 statData)
+        (setq lines
+          (append lines
+            (list
+              (strcat "[" (nth 0 item) "] 长度="
+                      (cbt:format-fixed (* (nth 2 item) lf) dec) lu
+                      ", 面积="
+                      (cbt:format-fixed (* (nth 4 item) af) dec) au
+                      " (" (itoa (nth 1 item)) "个)")
+            )
+          )
+        )
+      )
+    )
+  )
+  (setq textBody (car lines))
+  (foreach ln (cdr lines)
+    (setq textBody (strcat textBody "\\P" ln))
+  )
+  (entmakex
+    (list
+      '(0 . "MTEXT")
+      '(100 . "AcDbEntity")
+      '(100 . "AcDbMText")
+      (cons 10 ptWcs)
+      (cons 40 h)
+      '(71 . 1)
+      (cons 50 rot)
+      (cons 1 textBody)
+    )
+  )
+)
+
+(defun c:BSTAT (/ loop ss statData fac lf af lu au dclPath dclId res pt hTmp)
+  (setq loop T)
+  (while loop
+    (setq loop nil)
+    (princ "\n请选择要统计长度与闭合面积的对象（直线/多段线/圆弧/圆/椭圆/样条/面域/填充）: ")
+    (setq ss (ssget '((0 . "LINE,LWPOLYLINE,POLYLINE,ARC,CIRCLE,ELLIPSE,SPLINE,REGION,HATCH"))))
+    (if (not ss)
+      (princ "\n已取消选择。")
+      (progn
+        (setq statData (cbt:compute-stat ss))
+        (if (= (nth 0 statData) 0)
+          (princ "\n未在所选对象中检测到可统计的长度或面积。")
+          (progn
+            (setq fac (cbt:stat-factors *cbt-stat-unit*)
+                  lf (nth 0 fac) af (nth 1 fac) lu (nth 2 fac) au (nth 3 fac))
+            (princ
+              (strcat "\n[BSTAT] 共 " (itoa (nth 0 statData)) " 个对象 | 总长度 = "
+                      (cbt:format-fixed (* (nth 1 statData) lf) *cbt-stat-dec*) lu
+                      " | 闭合 " (itoa (nth 2 statData)) " 个，总面积 = "
+                      (cbt:format-fixed (* (nth 3 statData) af) *cbt-stat-dec*) au))
+
+            (setq dclPath (cbt:ensure-dcl))
+            (setq dclId (load_dialog dclPath))
+            (if (or (< dclId 0) (not (new_dialog "cbt_bstat_dlg" dclId)))
+              (princ "\n无法加载统计汇总对话框。")
+              (progn
+                (cbt:fill-list "unit"
+                  '("原值 (长度x1, 面积x1)" "毫米->米 (长度/1000, 面积/10^6)" "厘米->米 (长度/100, 面积/10^4)"))
+                (cbt:fill-list "dec" '("0 位" "1 位" "2 位" "3 位" "4 位" "5 位" "6 位"))
+
+                (set_tile "unit" (itoa *cbt-stat-unit*))
+                (set_tile "dec"  (itoa *cbt-stat-dec*))
+                (set_tile "height" (rtos *cbt-stat-height* 2 3))
+                (set_tile "with_layers" (itoa *cbt-stat-with-lay*))
+
+                (defun cbt:refresh-stat-tiles (/ u d f lfc afc luf auf rows item)
+                  (setq u (atoi (get_tile "unit"))
+                        d (atoi (get_tile "dec"))
+                        f (cbt:stat-factors u)
+                        lfc (nth 0 f) afc (nth 1 f) luf (nth 2 f) auf (nth 3 f))
+                  (set_tile "sum_cnt"
+                    (strcat "共统计 " (itoa (nth 0 statData)) " 个对象（闭合图形 "
+                            (itoa (nth 2 statData)) " 个，涉及 " (itoa (length (nth 4 statData))) " 个图层）"))
+                  (set_tile "sum_len"
+                    (strcat "线段总长度: " (cbt:format-fixed (* (nth 1 statData) lfc) d) luf))
+                  (set_tile "sum_area"
+                    (strcat "闭合总面积: " (cbt:format-fixed (* (nth 3 statData) afc) d) auf))
+                  (setq rows '())
+                  (foreach item (nth 4 statData)
+                    (setq rows
+                      (cons
+                        (strcat (nth 0 item) "  |  " (itoa (nth 1 item)) "个  |  长="
+                                (cbt:format-fixed (* (nth 2 item) lfc) d) luf
+                                "  |  闭合=" (itoa (nth 3 item))
+                                "  |  面积=" (cbt:format-fixed (* (nth 4 item) afc) d) auf)
+                        rows
+                      )
+                    )
+                  )
+                  (cbt:fill-list "layers" (reverse rows))
+                )
+                (cbt:refresh-stat-tiles)
+
+                (action_tile "unit" "(cbt:refresh-stat-tiles)")
+                (action_tile "dec"  "(cbt:refresh-stat-tiles)")
+
+                (defun cbt:capture-stat-tiles (/ ht)
+                  (setq *cbt-stat-unit*     (atoi (get_tile "unit"))
+                        *cbt-stat-dec*      (atoi (get_tile "dec"))
+                        *cbt-stat-with-lay* (atoi (get_tile "with_layers")))
+                  (setq ht (atof (get_tile "height")))
+                  (if (> ht 0.0) (setq *cbt-stat-height* ht))
+                )
+
+                (action_tile "reselect"  "(cbt:capture-stat-tiles) (done_dialog 2)")
+                (action_tile "write_dwg" "(cbt:capture-stat-tiles) (done_dialog 1)")
+                (action_tile "cancel"    "(cbt:capture-stat-tiles) (done_dialog 0)")
+
+                (setq res (start_dialog))
+                (unload_dialog dclId)
+
+                (cond
+                  ((= res 1)
+                    (setq pt (getpoint "\n指定统计结果文字插入点: "))
+                    (if (listp pt)
+                      (progn
+                        (cbt:write-stat-to-dwg pt statData)
+                        (princ "\n已将长度与面积统计结果写入图纸。")
+                      )
+                    )
+                  )
+                  ((= res 2)
+                    (setq loop T)
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (princ)
+)
+
+;;; ============================================================================
 ;;; 经典顶部菜单栏自动挂载与一键卸载 (兼容 AutoCAD 2004 - 2024)
 ;;; ============================================================================
 
@@ -1335,8 +1633,9 @@
                (vla-addmenuitem menu 0 "通用批量打印 (BPLOT)" "\003\003_BPLOT ")
                (vla-addmenuitem menu 1 "逐点批量编号 (BNUM)" "\003\003_BNUM ")
                (vla-addmenuitem menu 2 "坐标引线标注 (BCOORD)" "\003\003_BCOORD ")
-               (vla-addseparator menu 3)
-               (vla-addmenuitem menu 4 "卸载插件" "\003\003_BPLOT_UNINSTALL ")
+               (vla-addmenuitem menu 3 "长度面积统计 (BSTAT)" "\003\003_BSTAT ")
+               (vla-addseparator menu 4)
+               (vla-addmenuitem menu 5 "卸载插件" "\003\003_BPLOT_UNINSTALL ")
                (if (= (vla-get-onmenubar menu) :vlax-false)
                  (progn
                    (setq menuBar (vla-get-menubar (vlax-get-acad-object)))
@@ -1383,5 +1682,5 @@
 )
 
 (cbt:install-menu)
-(princ "\n[CadBatchTool] 已加载！顶部菜单「CAD批打编号」已就绪，可用命令: BPLOT / BNUM / BCOORD / BPLOT_UNINSTALL\n")
+(princ "\n[CadBatchTool] 已加载！顶部菜单「CAD批打编号」已就绪，可用命令: BPLOT / BNUM / BCOORD / BSTAT / BPLOT_UNINSTALL\n")
 (princ)
