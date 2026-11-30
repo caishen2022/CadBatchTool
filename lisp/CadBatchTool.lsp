@@ -1,0 +1,953 @@
+;;; ============================================================================
+;;; CadBatchTool.lsp
+;;; 兼容 AutoCAD 2004 - 2024 全版本的通用批量打印 (BPLOT) 与逐点批量编号 (BNUM)
+;;;
+;;; 加载方法：在 AutoCAD 中输入 APPLOAD (AP)，选择本文件加载即可。
+;;; 核心命令：
+;;;   BPLOT - 通用批量打印：框选自动识别闭合多段线 / 四直线矩形 / 块参照外框，
+;;;           支持自动匹配标准比例或布满图纸(Fit)，支持实体打印机直打与 PDF 输出，
+;;;           PDF 文件支持自定义起始值、递增/递减、步长、补零、前后缀命名。
+;;;   BNUM  - 逐点批量编号：支持自定义起始值、递增/递减、步长、补零、前后缀、
+;;;           字高(含图中量取)与外框(无框/圆圈/方框)，逐点点击放置并支持撤销(U)。
+;;; ============================================================================
+
+(vl-load-com)
+
+;;; ---- 全局会话记忆参数 ----
+(if (not *cbt-bnum-prefix*) (setq *cbt-bnum-prefix* ""))
+(if (not *cbt-bnum-suffix*) (setq *cbt-bnum-suffix* ""))
+(if (not *cbt-bnum-start*)  (setq *cbt-bnum-start*  1))
+(if (not *cbt-bnum-step*)   (setq *cbt-bnum-step*   1))
+(if (not *cbt-bnum-desc*)   (setq *cbt-bnum-desc*   0)) ; 0=递增, 1=递减
+(if (not *cbt-bnum-pad*)    (setq *cbt-bnum-pad*    3))
+(if (not *cbt-bnum-height*) (setq *cbt-bnum-height* 300.0))
+(if (not *cbt-bnum-frame*)  (setq *cbt-bnum-frame*  0)) ; 0=无框, 1=圆圈, 2=方框
+
+(if (not *cbt-plot-mode*)       (setq *cbt-plot-mode*       0)) ; 0=PDF, 1=实体打印机
+(if (not *cbt-plot-sort*)       (setq *cbt-plot-sort*       0)) ; 0=从左到右从上到下, 1=从上到下从左到右
+(if (not *cbt-plot-scale-mode*) (setq *cbt-plot-scale-mode* 0)) ; 0=自动匹配标准比例, 1=布满图纸(Fit)
+(if (not *cbt-plot-device*)     (setq *cbt-plot-device*     ""))
+(if (not *cbt-plot-paper*)      (setq *cbt-plot-paper*      ""))
+(if (not *cbt-plot-ctb*)        (setq *cbt-plot-ctb*        "monochrome.ctb"))
+(if (not *cbt-plot-outdir*)     (setq *cbt-plot-outdir*     ""))
+(if (not *cbt-plot-prefix*)     (setq *cbt-plot-prefix*     ""))
+(if (not *cbt-plot-suffix*)     (setq *cbt-plot-suffix*     ""))
+(if (not *cbt-plot-start*)      (setq *cbt-plot-start*      1))
+(if (not *cbt-plot-step*)       (setq *cbt-plot-step*       1))
+(if (not *cbt-plot-desc*)       (setq *cbt-plot-desc*       0))
+(if (not *cbt-plot-pad*)        (setq *cbt-plot-pad*        3))
+
+;;; ============================================================================
+;;; 公共工具函数
+;;; ============================================================================
+
+(defun cbt:pad-int (n digits / neg s)
+  (setq neg (< n 0))
+  (setq s (itoa (abs n)))
+  (if (and digits (> digits 0))
+    (while (< (strlen s) digits)
+      (setq s (strcat "0" s))
+    )
+  )
+  (if neg (strcat "-" s) s)
+)
+
+(defun cbt:format-num (idx prefix suffix start step desc pad / val)
+  (setq step (max 1 step))
+  (setq val (if (= desc 1) (- start (* idx step)) (+ start (* idx step))))
+  (strcat prefix (cbt:pad-int val pad) suffix)
+)
+
+(defun cbt:preview-seq (prefix suffix start step desc pad ext)
+  (strcat
+    (cbt:format-num 0 prefix suffix start step desc pad) ext
+    " -> "
+    (cbt:format-num 1 prefix suffix start step desc pad) ext
+    " -> "
+    (cbt:format-num 2 prefix suffix start step desc pad) ext
+  )
+)
+
+(defun cbt:sanitize-filename (name / bad i ch out)
+  (setq bad '("\\" "/" ":" "*" "?" "\"" "<" ">" "|"))
+  (setq out "" i 1)
+  (while (<= i (strlen name))
+    (setq ch (substr name i 1))
+    (if (member ch bad)
+      (setq out (strcat out "_"))
+      (setq out (strcat out ch))
+    )
+    (setq i (1+ i))
+  )
+  out
+)
+
+(defun cbt:ensure-trailing-slash (dir)
+  (if (and dir (> (strlen dir) 0))
+    (if (or (= (substr dir (strlen dir)) "\\") (= (substr dir (strlen dir)) "/"))
+      dir
+      (strcat dir "\\")
+    )
+    ""
+  )
+)
+
+;;; 如果同目录找不到 CadBatchTool.dcl，则在临时目录自动写出内置 DCL，确保单文件即装即用
+(defun cbt:ensure-dcl (/ found tmp fp)
+  (setq found (findfile "CadBatchTool.dcl"))
+  (if found
+    found
+    (progn
+      (setq tmp (vl-filename-mktemp "CadBatchTool" nil ".dcl"))
+      (setq fp (open tmp "w"))
+      (foreach line
+        '(
+          "cbt_bplot_dlg : dialog {"
+          "  label = \"CAD Universal Batch Plot (BPLOT)\";"
+          "  : text { key = \"info_frames\"; label = \"Frames: 0\"; }"
+          "  : boxed_column {"
+          "    label = \"Plot Device & Scale\";"
+          "    : row {"
+          "      : popup_list { key = \"mode\"; label = \"Output:\"; width = 22; }"
+          "      : popup_list { key = \"sort\"; label = \"Sort:\"; width = 28; }"
+          "    }"
+          "    : popup_list { key = \"device\"; label = \"Device:\"; width = 52; }"
+          "    : row {"
+          "      : popup_list { key = \"scale_mode\"; label = \"Scale Mode:\"; width = 26; }"
+          "      : popup_list { key = \"ctb\"; label = \"CTB:\"; width = 26; }"
+          "    }"
+          "    : popup_list { key = \"paper\"; label = \"Paper:\"; width = 52; }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"PDF Directory & Numbering Rule\";"
+          "    : edit_box { key = \"outdir\"; label = \"Folder:\"; edit_width = 44; }"
+          "    : row {"
+          "      : edit_box { key = \"prefix\"; label = \"Prefix:\"; edit_width = 8; }"
+          "      : edit_box { key = \"start\"; label = \"Start:\"; edit_width = 6; }"
+          "      : popup_list { key = \"dir\"; label = \"Order:\"; width = 12; }"
+          "    }"
+          "    : row {"
+          "      : edit_box { key = \"step\"; label = \"Step:\"; edit_width = 6; }"
+          "      : edit_box { key = \"pad\"; label = \"ZeroPad:\"; edit_width = 6; }"
+          "      : edit_box { key = \"suffix\"; label = \"Suffix:\"; edit_width = 8; }"
+          "    }"
+          "    : text { key = \"preview\"; label = \"Preview: 001.pdf -> 002.pdf\"; }"
+          "  }"
+          "  spacer;"
+          "  ok_cancel;"
+          "}"
+          "cbt_bnum_dlg : dialog {"
+          "  label = \"Batch Numbering (BNUM)\";"
+          "  : boxed_column {"
+          "    label = \"Numbering Rule\";"
+          "    : row {"
+          "      : edit_box { key = \"start\"; label = \"Start:\"; edit_width = 8; }"
+          "      : popup_list { key = \"dir\"; label = \"Order:\"; width = 14; }"
+          "    }"
+          "    : row {"
+          "      : edit_box { key = \"step\"; label = \"Step:\"; edit_width = 8; }"
+          "      : edit_box { key = \"pad\"; label = \"ZeroPad(0=None):\"; edit_width = 8; }"
+          "    }"
+          "    : row {"
+          "      : edit_box { key = \"prefix\"; label = \"Prefix:\"; edit_width = 10; }"
+          "      : edit_box { key = \"suffix\"; label = \"Suffix:\"; edit_width = 10; }"
+          "    }"
+          "  }"
+          "  : boxed_column {"
+          "    label = \"Text & Frame Style\";"
+          "    : row {"
+          "      : edit_box { key = \"height\"; label = \"Height:\"; edit_width = 12; }"
+          "      : button { key = \"pick_h\"; label = \"Pick 2 Pts\"; width = 12; }"
+          "    }"
+          "    : popup_list { key = \"frame\"; label = \"Frame:\"; width = 28; }"
+          "  }"
+          "  : text { key = \"preview\"; label = \"Preview: 001 -> 002 -> 003\"; }"
+          "  spacer;"
+          "  ok_cancel;"
+          "}"
+        )
+        (write-line line fp)
+      )
+      (close fp)
+      tmp
+    )
+  )
+)
+
+;;; ============================================================================
+;;; 矩形图框识别引擎：闭合多段线 + 四直线围成矩形 + 块参照外框
+;;; 返回矩形列表，每项格式：(list minX minY maxX maxY)
+;;; ============================================================================
+
+(defun cbt:lwpoly-to-rect (ent / ed closed pts bulges p0 p1 p2 p3 d01 d12 d23 d30 diag1 diag2 xs ys)
+  (setq ed (entget ent))
+  (setq closed (= (logand (cdr (assoc 70 ed)) 1) 1))
+  (setq pts '() bulges '())
+  (foreach item ed
+    (cond
+      ((= (car item) 10) (setq pts (cons (cdr item) pts)))
+      ((= (car item) 42) (setq bulges (cons (cdr item) bulges)))
+    )
+  )
+  (setq pts (reverse pts))
+  ;; 排除带圆弧的多段线
+  (if (vl-some '(lambda (b) (> (abs b) 1e-4)) bulges)
+    nil
+    (progn
+      ;; 5点且首尾重合视为闭合4点矩形
+      (if (and (= (length pts) 5) (< (distance (car pts) (last pts)) 1e-3))
+        (progn
+          (setq pts (list (nth 0 pts) (nth 1 pts) (nth 2 pts) (nth 3 pts)))
+          (setq closed T)
+        )
+      )
+      (if (and closed (= (length pts) 4))
+        (progn
+          (setq p0 (nth 0 pts) p1 (nth 1 pts) p2 (nth 2 pts) p3 (nth 3 pts))
+          (setq d01 (distance p0 p1) d12 (distance p1 p2)
+                d23 (distance p2 p3) d30 (distance p3 p0)
+                diag1 (distance p0 p2) diag2 (distance p1 p3))
+          ;; 对边相等且对角线相等 -> 矩形
+          (if (and (> d01 1.0) (> d12 1.0)
+                   (<= (abs (- d01 d23)) (* 0.01 (max d01 d23)))
+                   (<= (abs (- d12 d30)) (* 0.01 (max d12 d30)))
+                   (<= (abs (- diag1 diag2)) (* 0.01 (max diag1 diag2))))
+            (progn
+              (setq xs (mapcar 'car pts) ys (mapcar 'cadr pts))
+              (list (apply 'min xs) (apply 'min ys) (apply 'max xs) (apply 'max ys))
+            )
+            nil
+          )
+        )
+        nil
+      )
+    )
+  )
+)
+
+;;; 从水平线列表和垂直线列表中配对四条直线围成的矩形
+(defun cbt:find-four-line-rects (lines / hlines vlines seg p1 p2 x1 y1 x2 y2 tol rects h1 h2 v1 v2 lx rx by ty)
+  (setq hlines '() vlines '() rects '())
+  (foreach seg lines
+    (setq p1 (car seg) p2 (cadr seg))
+    (setq x1 (car p1) y1 (cadr p1) x2 (car p2) y2 (cadr p2))
+    (if (> (distance p1 p2) 1.0)
+      (cond
+        ((<= (abs (- y1 y2)) (* 0.005 (abs (- x1 x2))))
+          (setq hlines (cons (list (min x1 x2) (max x1 x2) (* 0.5 (+ y1 y2))) hlines))
+        )
+        ((<= (abs (- x1 x2)) (* 0.005 (abs (- y1 y2))))
+          (setq vlines (cons (list (* 0.5 (+ x1 x2)) (min y1 y2) (max y1 y2)) vlines))
+        )
+      )
+    )
+  )
+  ;; 遍历水平线段对，寻找首尾对齐的左右垂直线段
+  (while hlines
+    (setq h1 (car hlines) hlines (cdr hlines))
+    (foreach h2 hlines
+      (setq lx (car h1) rx (cadr h1))
+      (setq tol (max 0.5 (* 0.005 (- rx lx))))
+      (if (and (<= (abs (- lx (car h2))) tol)
+               (<= (abs (- rx (cadr h2))) tol)
+               (> (abs (- (caddr h1) (caddr h2))) 1.0))
+        (progn
+          (setq by (min (caddr h1) (caddr h2))
+                ty (max (caddr h1) (caddr h2)))
+          (setq v1 nil v2 nil)
+          (foreach v vlines
+            (if (and (<= (abs (- (cadr v) by)) tol)
+                     (<= (abs (- (caddr v) ty)) tol))
+              (cond
+                ((<= (abs (- (car v) lx)) tol) (setq v1 v))
+                ((<= (abs (- (car v) rx)) tol) (setq v2 v))
+              )
+            )
+          )
+          (if (and v1 v2)
+            (setq rects (cons (list lx by rx ty) rects))
+          )
+        )
+      )
+    )
+  )
+  rects
+)
+
+(defun cbt:block-to-rect (ent / obj minp maxp p1 p2 w h)
+  (setq obj (vlax-ename->vla-object ent))
+  (if (not (vl-catch-all-error-p
+             (vl-catch-all-apply 'vla-getboundingbox (list obj 'minp 'maxp))))
+    (progn
+      (setq p1 (vlax-safearray->list minp)
+            p2 (vlax-safearray->list maxp))
+      (setq w (- (car p2) (car p1))
+            h (- (cadr p2) (cadr p1)))
+      (if (and (> w 10.0) (> h 10.0))
+        (list (car p1) (cadr p1) (car p2) (cadr p2))
+        nil
+      )
+    )
+    nil
+  )
+)
+
+(defun cbt:rect-area (r)
+  (* (max 0.0 (- (nth 2 r) (nth 0 r)))
+     (max 0.0 (- (nth 3 r) (nth 1 r))))
+)
+
+(defun cbt:rect-contains (outer inner / tol)
+  (setq tol (* 0.005 (max (- (nth 2 outer) (nth 0 outer)) (- (nth 3 outer) (nth 1 outer)))))
+  (and (>= (nth 0 inner) (- (nth 0 outer) tol))
+       (>= (nth 1 inner) (- (nth 1 outer) tol))
+       (<= (nth 2 inner) (+ (nth 2 outer) tol))
+       (<= (nth 3 inner) (+ (nth 3 outer) tol)))
+)
+
+;;; 去重并去除完全嵌套在其他更大图框内的子矩形
+(defun cbt:filter-rects (rects / sorted kept r)
+  (setq sorted (vl-sort rects '(lambda (a b) (> (cbt:rect-area a) (cbt:rect-area b)))))
+  (setq kept '())
+  (foreach r sorted
+    (if (not (vl-some '(lambda (k) (cbt:rect-contains k r)) kept))
+      (setq kept (cons r kept))
+    )
+  )
+  (reverse kept)
+)
+
+;;; 空间排序：sortMode 0=先左到右再上到下（分行），1=先上到下再左到右（分列）
+(defun cbt:sort-rects (rects sortMode / avgH avgW rowTol colTol)
+  (if (<= (length rects) 1)
+    rects
+    (progn
+      (setq avgH (/ (apply '+ (mapcar '(lambda (r) (- (nth 3 r) (nth 1 r))) rects)) (float (length rects))))
+      (setq avgW (/ (apply '+ (mapcar '(lambda (r) (- (nth 2 r) (nth 0 r))) rects)) (float (length rects))))
+      (setq rowTol (* 0.45 avgH)
+            colTol (* 0.45 avgW))
+      (vl-sort rects
+        (function
+          (lambda (a b / ax ay bx by)
+            (setq ax (* 0.5 (+ (nth 0 a) (nth 2 a)))
+                  ay (* 0.5 (+ (nth 1 a) (nth 3 a)))
+                  bx (* 0.5 (+ (nth 0 b) (nth 2 b)))
+                  by (* 0.5 (+ (nth 1 b) (nth 3 b))))
+            (if (= sortMode 0)
+              ;; 先从上到下分行，同行从左到右
+              (if (> (abs (- ay by)) rowTol)
+                (> ay by)
+                (< ax bx)
+              )
+              ;; 先从左到右分列，同列从上到下
+              (if (> (abs (- ax bx)) colTol)
+                (< ax bx)
+                (> ay by)
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(defun cbt:scan-selection (ss / i ent ed etype rects lines r)
+  (setq rects '() lines '() i 0)
+  (while (< i (sslength ss))
+    (setq ent (ssname ss i)
+          ed (entget ent)
+          etype (cdr (assoc 0 ed)))
+    (cond
+      ((= etype "LWPOLYLINE")
+        (setq r (cbt:lwpoly-to-rect ent))
+        (if r (setq rects (cons r rects)))
+      )
+      ((= etype "LINE")
+        (setq lines (cons (list (cdr (assoc 10 ed)) (cdr (assoc 11 ed))) lines))
+      )
+      ((= etype "INSERT")
+        (setq r (cbt:block-to-rect ent))
+        (if r (setq rects (cons r rects)))
+      )
+    )
+    (setq i (1+ i))
+  )
+  (if (>= (length lines) 4)
+    (setq rects (append rects (cbt:find-four-line-rects lines)))
+  )
+  (cbt:filter-rects rects)
+)
+
+;;; ============================================================================
+;;; 通用批量打印 (BPLOT)
+;;; ============================================================================
+
+(defun cbt:is-pdf-device (name / up)
+  (setq up (strcase name))
+  (or (vl-string-search "PDF" up) (vl-string-search "LA_PDF" up))
+)
+
+(defun cbt:get-active-layout (/ doc)
+  (setq doc (vla-get-activedocument (vlax-get-acad-object)))
+  (vla-get-activelayout doc)
+)
+
+(defun cbt:get-plot-devices (/ lay arr lst)
+  (setq lay (cbt:get-active-layout))
+  (vla-refreshplotdeviceinfo lay)
+  (setq arr (vlax-variant-value (vla-getplotdevicenames lay)))
+  (setq lst (vlax-safearray->list arr))
+  (vl-remove-if
+    '(lambda (d)
+       (or (= (strcase d) "NONE") (= d "无") (= d ""))
+     )
+    lst
+  )
+)
+
+(defun cbt:get-ctb-list (/ lay arr lst)
+  (setq lay (cbt:get-active-layout))
+  (setq arr (vlax-variant-value (vla-getplotstyletablenames lay)))
+  (setq lst (vlax-safearray->list arr))
+  (cons "无" (vl-remove-if '(lambda (s) (not (wcmatch (strcase s) "*.CTB"))) lst))
+)
+
+(defun cbt:get-paper-list (device / lay oldDev arr lst)
+  (setq lay (cbt:get-active-layout))
+  (setq oldDev (vla-get-configname lay))
+  (vl-catch-all-apply 'vla-put-configname (list lay device))
+  (vla-refreshplotdeviceinfo lay)
+  (setq arr (vl-catch-all-apply '(lambda () (vlax-variant-value (vla-getcanonicalmedianames lay)))))
+  (vl-catch-all-apply 'vla-put-configname (list lay oldDev))
+  (if (vl-catch-all-error-p arr)
+    '("ISO_A3_(420.00_x_297.00_MM)" "ISO_A4_(297.00_x_210.00_MM)")
+    (progn
+      (setq lst (vlax-safearray->list arr))
+      ;; 常用 ISO A3/A4/A2/A1/A0 排在前面
+      (vl-sort lst
+        '(lambda (a b)
+           (< (cbt:paper-rank a) (cbt:paper-rank b))
+         )
+      )
+    )
+  )
+)
+
+(defun cbt:paper-rank (name / up bonus)
+  (setq up (strcase name))
+  (setq bonus (if (vl-string-search "FULL_BLEED" up) 0 10))
+  (cond
+    ((vl-string-search "A3" up) (+ 0 bonus))
+    ((vl-string-search "A4" up) (+ 1 bonus))
+    ((vl-string-search "A2" up) (+ 2 bonus))
+    ((vl-string-search "A1" up) (+ 3 bonus))
+    ((vl-string-search "A0" up) (+ 4 bonus))
+    (T 50)
+  )
+)
+
+;;; 根据矩形短边尺寸和目标纸张名估算最匹配的标准比例 (1=N)
+(defun cbt:calc-std-scale (rect paperName / w h shortSide paperShort scales best bestErr s err)
+  (setq w (- (nth 2 rect) (nth 0 rect))
+        h (- (nth 3 rect) (nth 1 rect))
+        shortSide (min w h))
+  (setq paperName (strcase paperName))
+  (setq paperShort
+    (cond
+      ((vl-string-search "A0" paperName) 841.0)
+      ((vl-string-search "A1" paperName) 594.0)
+      ((vl-string-search "A2" paperName) 420.0)
+      ((vl-string-search "A4" paperName) 210.0)
+      (T 297.0) ; 默认 A3 短边
+    )
+  )
+  (setq scales '(0.1 0.2 0.25 0.5 1.0 2.0 5.0 10.0 20.0 25.0 30.0 40.0 50.0 60.0 75.0 100.0 125.0 150.0 200.0 250.0 300.0 400.0 500.0 1000.0))
+  (setq best 1.0 bestErr 1e99)
+  (foreach s scales
+    (setq err (abs (- (/ shortSide s) paperShort)))
+    (if (< err bestErr)
+      (setq bestErr err best s)
+    )
+  )
+  (strcat "1=" (rtos best 2 4))
+)
+
+(defun cbt:fill-list (key items)
+  (start_list key)
+  (mapcar 'add_list items)
+  (end_list)
+)
+
+(defun cbt:index-of (val lst / idx found)
+  (setq idx 0 found -1)
+  (foreach item lst
+    (if (and (= found -1) (= (strcase item) (strcase val)))
+      (setq found idx)
+    )
+    (setq idx (1+ idx))
+  )
+  (if (>= found 0) found 0)
+)
+
+(defun c:BPLOT (/ ss rects dclPath dclId allDevices curDevices curPapers ctbList
+                  modeIdx sortIdx scaleModeIdx devIdx paperIdx ctbIdx
+                  outdir prefix startVal dirIdx stepVal padVal suffix
+                  ok oldCmdEcho oldBgPlot idx rect p1 p2 orient scaleArg ctbArg
+                  label outFile successCount failCount curDev curPaper curCtb)
+  (princ "\n请选择要批量打印的矩形图框（支持闭合多段线、四直线矩形、图块）: ")
+  (setq ss (ssget '((0 . "LWPOLYLINE,LINE,INSERT"))))
+  (if (not ss)
+    (progn (princ "\n已取消选择。") (princ))
+    (progn
+      (setq rects (cbt:scan-selection ss))
+      (if (not rects)
+        (progn (princ "\n未在选中对象中识别到有效矩形图框。") (princ))
+        (progn
+          (setq allDevices (cbt:get-plot-devices))
+          (setq ctbList (cbt:get-ctb-list))
+          (if (= *cbt-plot-outdir* "")
+            (setq *cbt-plot-outdir* (strcat (getvar "DWGPREFIX") "PDF"))
+          )
+
+          (setq modeIdx *cbt-plot-mode*
+                sortIdx *cbt-plot-sort*
+                scaleModeIdx *cbt-plot-scale-mode*
+                outdir *cbt-plot-outdir*
+                prefix *cbt-plot-prefix*
+                startVal *cbt-plot-start*
+                dirIdx *cbt-plot-desc*
+                stepVal *cbt-plot-step*
+                padVal *cbt-plot-pad*
+                suffix *cbt-plot-suffix*)
+
+          (defun cbt:refresh-devices (mIdx / filtered)
+            (setq filtered
+              (if (= mIdx 0)
+                (vl-remove-if-not 'cbt:is-pdf-device allDevices)
+                (vl-remove-if 'cbt:is-pdf-device allDevices)
+              )
+            )
+            (if (not filtered) (setq filtered allDevices))
+            (setq curDevices filtered)
+            (cbt:fill-list "device" curDevices)
+            (setq devIdx (cbt:index-of *cbt-plot-device* curDevices))
+            (set_tile "device" (itoa devIdx))
+            (cbt:refresh-papers (nth devIdx curDevices))
+          )
+
+          (defun cbt:refresh-papers (devName)
+            (setq curPapers (cbt:get-paper-list devName))
+            (cbt:fill-list "paper" curPapers)
+            (setq paperIdx (cbt:index-of *cbt-plot-paper* curPapers))
+            (set_tile "paper" (itoa paperIdx))
+          )
+
+          (defun cbt:update-plot-preview (/ p s d st pd sf)
+            (setq p (get_tile "prefix")
+                  s (atoi (get_tile "start"))
+                  d (atoi (get_tile "dir"))
+                  st (max 1 (atoi (get_tile "step")))
+                  pd (max 0 (atoi (get_tile "pad")))
+                  sf (get_tile "suffix"))
+            (set_tile "preview"
+              (strcat "文件名示例: " (cbt:preview-seq p sf s st d pd ".pdf")))
+          )
+
+          (setq dclPath (cbt:ensure-dcl))
+          (setq dclId (load_dialog dclPath))
+          (if (or (< dclId 0) (not (new_dialog "cbt_bplot_dlg" dclId)))
+            (princ "\n无法加载批量打印对话框。")
+            (progn
+              (set_tile "info_frames" (strcat "已识别矩形图框: " (itoa (length rects)) " 个"))
+              (cbt:fill-list "mode" '("输出 PDF 文件" "实体打印机直接打印"))
+              (cbt:fill-list "sort" '("从左到右，从上到下" "从上到下，从左到右"))
+              (cbt:fill-list "scale_mode" '("自动匹配标准比例" "布满图纸 (Fit)"))
+              (cbt:fill-list "dir" '("递增 (+)" "递减 (-)"))
+              (cbt:fill-list "ctb" ctbList)
+
+              (set_tile "mode" (itoa modeIdx))
+              (set_tile "sort" (itoa sortIdx))
+              (set_tile "scale_mode" (itoa scaleModeIdx))
+              (setq ctbIdx (cbt:index-of *cbt-plot-ctb* ctbList))
+              (set_tile "ctb" (itoa ctbIdx))
+
+              (cbt:refresh-devices modeIdx)
+
+              (set_tile "outdir" outdir)
+              (set_tile "prefix" prefix)
+              (set_tile "start" (itoa startVal))
+              (set_tile "dir" (itoa dirIdx))
+              (set_tile "step" (itoa stepVal))
+              (set_tile "pad" (itoa padVal))
+              (set_tile "suffix" suffix)
+              (cbt:update-plot-preview)
+
+              (action_tile "mode" "(setq modeIdx (atoi $value)) (cbt:refresh-devices modeIdx)")
+              (action_tile "device" "(setq devIdx (atoi $value)) (cbt:refresh-papers (nth devIdx curDevices))")
+              (action_tile "prefix" "(cbt:update-plot-preview)")
+              (action_tile "start"  "(cbt:update-plot-preview)")
+              (action_tile "dir"    "(cbt:update-plot-preview)")
+              (action_tile "step"   "(cbt:update-plot-preview)")
+              (action_tile "pad"    "(cbt:update-plot-preview)")
+              (action_tile "suffix" "(cbt:update-plot-preview)")
+
+              (action_tile "accept"
+                "(setq modeIdx (atoi (get_tile \"mode\"))
+                       sortIdx (atoi (get_tile \"sort\"))
+                       scaleModeIdx (atoi (get_tile \"scale_mode\"))
+                       devIdx (atoi (get_tile \"device\"))
+                       paperIdx (atoi (get_tile \"paper\"))
+                       ctbIdx (atoi (get_tile \"ctb\"))
+                       outdir (get_tile \"outdir\")
+                       prefix (get_tile \"prefix\")
+                       startVal (atoi (get_tile \"start\"))
+                       dirIdx (atoi (get_tile \"dir\"))
+                       stepVal (max 1 (atoi (get_tile \"step\")))
+                       padVal (max 0 (atoi (get_tile \"pad\")))
+                       suffix (get_tile \"suffix\"))
+                 (done_dialog 1)"
+              )
+              (action_tile "cancel" "(done_dialog 0)")
+
+              (setq ok (start_dialog))
+              (unload_dialog dclId)
+
+              (if (= ok 1)
+                (progn
+                  (setq curDev (nth devIdx curDevices)
+                        curPaper (nth paperIdx curPapers)
+                        curCtb (nth ctbIdx ctbList))
+                  ;; 记忆本次参数
+                  (setq *cbt-plot-mode* modeIdx
+                        *cbt-plot-sort* sortIdx
+                        *cbt-plot-scale-mode* scaleModeIdx
+                        *cbt-plot-device* curDev
+                        *cbt-plot-paper* curPaper
+                        *cbt-plot-ctb* curCtb
+                        *cbt-plot-outdir* outdir
+                        *cbt-plot-prefix* prefix
+                        *cbt-plot-start* startVal
+                        *cbt-plot-desc* dirIdx
+                        *cbt-plot-step* stepVal
+                        *cbt-plot-pad* padVal
+                        *cbt-plot-suffix* suffix)
+
+                  (if (= modeIdx 0)
+                    (vl-mkdir outdir)
+                  )
+
+                  (setq rects (cbt:sort-rects rects sortIdx))
+                  (setq oldCmdEcho (getvar "CMDECHO")
+                        oldBgPlot  (getvar "BACKGROUNDPLOT"))
+                  (setvar "CMDECHO" 0)
+                  (if oldBgPlot (setvar "BACKGROUNDPLOT" 0))
+
+                  (setq idx 0 successCount 0 failCount 0)
+                  (setq ctbArg (if (= curCtb "无") "." curCtb))
+
+                  (foreach rect rects
+                    (setq p1 (list (nth 0 rect) (nth 1 rect))
+                          p2 (list (nth 2 rect) (nth 3 rect)))
+                    (setq orient (if (>= (- (nth 2 rect) (nth 0 rect)) (- (nth 3 rect) (nth 1 rect))) "L" "P"))
+                    (setq scaleArg (if (= scaleModeIdx 1) "Fit" (cbt:calc-std-scale rect curPaper)))
+                    (setq label (cbt:format-num idx prefix suffix startVal stepVal dirIdx padVal))
+                    (princ (strcat "\n正在打印 (" (itoa (1+ idx)) "/" (itoa (length rects)) "): " label " [" scaleArg "] ..."))
+
+                    (if (= modeIdx 0)
+                      ;; 输出 PDF 文件
+                      (progn
+                        (setq outFile (strcat (cbt:ensure-trailing-slash outdir)
+                                              (cbt:sanitize-filename label) ".pdf"))
+                        (if (findfile outFile) (vl-file-delete outFile))
+                        (if (vl-catch-all-error-p
+                              (vl-catch-all-apply
+                                '(lambda ()
+                                   (command "_.-PLOT"
+                                            "Y"           ; 详细配置
+                                            ""            ; 当前布局/模型
+                                            curDev        ; 设备
+                                            curPaper      ; 纸张
+                                            "M"           ; 毫米
+                                            orient        ; 横向/纵向
+                                            "N"           ; 不上下颠倒
+                                            "W"           ; 窗口
+                                            p1 p2         ; 窗口两角点
+                                            scaleArg      ; 比例或 Fit
+                                            "C"           ; 居中打印
+                                            "Y"           ; 使用打印样式
+                                            ctbArg        ; CTB
+                                            "Y"           ; 打印线宽
+                                            "A"           ; 着色打印按显示(模型空间)
+                                            outFile       ; 输出文件名
+                                            "N"           ; 不保存页面设置修改
+                                            "Y")          ; 继续打印
+                                 )))
+                          (setq failCount (1+ failCount))
+                          (setq successCount (1+ successCount))
+                        )
+                      )
+                      ;; 实体打印机直接打印
+                      (if (vl-catch-all-error-p
+                            (vl-catch-all-apply
+                              '(lambda ()
+                                 (command "_.-PLOT"
+                                          "Y"
+                                          ""
+                                          curDev
+                                          curPaper
+                                          "M"
+                                          orient
+                                          "N"
+                                          "W"
+                                          p1 p2
+                                          scaleArg
+                                          "C"
+                                          "Y"
+                                          ctbArg
+                                          "Y"
+                                          "A"
+                                          "N"           ; 不打印到文件
+                                          "N"           ; 不保存页面设置修改
+                                          "Y")          ; 继续打印
+                               )))
+                        (setq failCount (1+ failCount))
+                        (setq successCount (1+ successCount))
+                      )
+                    )
+                    (setq idx (1+ idx))
+                  )
+
+                  (if oldBgPlot (setvar "BACKGROUNDPLOT" oldBgPlot))
+                  (setvar "CMDECHO" oldCmdEcho)
+                  (princ (strcat "\n批量打印完成！成功 " (itoa successCount) " 张，失败 " (itoa failCount) " 张。"))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (princ)
+)
+
+;;; ============================================================================
+;;; 逐点批量编号 (BNUM)
+;;; 支持：起始值、递增/递减、步长、补零、前缀/后缀、字高(含图中量取)、无框/圆圈/方框、撤销(U)
+;;; ============================================================================
+
+(defun cbt:bnum-dialog (/ dclPath dclId res done pickDist)
+  (setq done nil)
+  (while (not done)
+    (setq dclPath (cbt:ensure-dcl))
+    (setq dclId (load_dialog dclPath))
+    (if (or (< dclId 0) (not (new_dialog "cbt_bnum_dlg" dclId)))
+      (progn (princ "\n无法加载批量编号对话框。") (setq res 0 done T))
+      (progn
+        (cbt:fill-list "dir" '("递增 (+)" "递减 (-)"))
+        (cbt:fill-list "frame" '("无外框" "圆圈外框" "矩形方框"))
+
+        (set_tile "start"  (itoa *cbt-bnum-start*))
+        (set_tile "dir"    (itoa *cbt-bnum-desc*))
+        (set_tile "step"   (itoa *cbt-bnum-step*))
+        (set_tile "pad"    (itoa *cbt-bnum-pad*))
+        (set_tile "prefix" *cbt-bnum-prefix*)
+        (set_tile "suffix" *cbt-bnum-suffix*)
+        (set_tile "height" (rtos *cbt-bnum-height* 2 3))
+        (set_tile "frame"  (itoa *cbt-bnum-frame*))
+
+        (defun cbt:update-bnum-preview ()
+          (set_tile "preview"
+            (strcat "编号预览: "
+              (cbt:preview-seq
+                (get_tile "prefix")
+                (get_tile "suffix")
+                (atoi (get_tile "start"))
+                (max 1 (atoi (get_tile "step")))
+                (atoi (get_tile "dir"))
+                (max 0 (atoi (get_tile "pad")))
+                ""
+              )
+            )
+          )
+        )
+        (cbt:update-bnum-preview)
+
+        (action_tile "start"  "(cbt:update-bnum-preview)")
+        (action_tile "dir"    "(cbt:update-bnum-preview)")
+        (action_tile "step"   "(cbt:update-bnum-preview)")
+        (action_tile "pad"    "(cbt:update-bnum-preview)")
+        (action_tile "prefix" "(cbt:update-bnum-preview)")
+        (action_tile "suffix" "(cbt:update-bnum-preview)")
+
+        (defun cbt:capture-bnum-tiles (/ h)
+          (setq *cbt-bnum-start*  (atoi (get_tile "start"))
+                *cbt-bnum-desc*   (atoi (get_tile "dir"))
+                *cbt-bnum-step*   (max 1 (atoi (get_tile "step")))
+                *cbt-bnum-pad*    (max 0 (atoi (get_tile "pad")))
+                *cbt-bnum-prefix* (get_tile "prefix")
+                *cbt-bnum-suffix* (get_tile "suffix")
+                *cbt-bnum-frame*  (atoi (get_tile "frame")))
+          (setq h (atof (get_tile "height")))
+          (if (> h 0.0) (setq *cbt-bnum-height* h))
+        )
+
+        (action_tile "pick_h" "(cbt:capture-bnum-tiles) (done_dialog 2)")
+        (action_tile "accept" "(cbt:capture-bnum-tiles) (done_dialog 1)")
+        (action_tile "cancel" "(done_dialog 0)")
+
+        (setq res (start_dialog))
+        (unload_dialog dclId)
+
+        (if (= res 2)
+          (progn
+            (setq pickDist (getdist "\n在图中指定两点距离作为字高: "))
+            (if (and pickDist (> pickDist 0.0))
+              (setq *cbt-bnum-height* pickDist)
+            )
+          )
+          (setq done T)
+        )
+      )
+    )
+  )
+  (= res 1)
+)
+
+;;; 在指定点(UCS)创建居中编号文字及可选外框，返回创建的图元名列表
+(defun cbt:create-number-at (ptUcs label h frameStyle / ptWcs ents txtEnt box w hBox pad r hw hh x y)
+  (setq ptWcs (trans ptUcs 1 0))
+  (setq ents '())
+  (setq txtEnt
+    (entmakex
+      (list
+        '(0 . "TEXT")
+        (cons 10 ptWcs)
+        (cons 11 ptWcs)
+        (cons 40 h)
+        (cons 1 label)
+        '(72 . 1) ; 水平居中
+        '(73 . 2) ; 垂直居中
+      )
+    )
+  )
+  (if txtEnt
+    (progn
+      (setq ents (cons txtEnt ents))
+      (if (> frameStyle 0)
+        (progn
+          ;; 用 textbox 计算精确宽高，失败则按字符数估算
+          (setq box (textbox (entget txtEnt)))
+          (if box
+            (setq w (- (car (cadr box)) (car (car box)))
+                  hBox (- (cadr (cadr box)) (cadr (car box))))
+            (setq w (* (max 1 (strlen label)) h 0.72)
+                  hBox h)
+          )
+          (setq pad (* h 0.35))
+          (cond
+            ;; 圆圈外框
+            ((= frameStyle 1)
+              (setq r (max (* h 0.8) (+ (sqrt (+ (* 0.25 w w) (* 0.25 hBox hBox))) pad)))
+              (setq ents
+                (cons
+                  (entmakex
+                    (list '(0 . "CIRCLE") (cons 10 ptWcs) (cons 40 r))
+                  )
+                  ents
+                )
+              )
+            )
+            ;; 矩形方框
+            ((= frameStyle 2)
+              (setq hw (+ (* 0.5 w) pad)
+                    hh (+ (* 0.5 hBox) pad)
+                    x (car ptWcs)
+                    y (cadr ptWcs))
+              (setq ents
+                (cons
+                  (entmakex
+                    (list
+                      '(0 . "LWPOLYLINE")
+                      '(100 . "AcDbEntity")
+                      '(100 . "AcDbPolyline")
+                      '(90 . 4)
+                      '(70 . 1)
+                      (list 10 (- x hw) (- y hh))
+                      (list 10 (+ x hw) (- y hh))
+                      (list 10 (+ x hw) (+ y hh))
+                      (list 10 (- x hw) (+ y hh))
+                    )
+                  )
+                  ents
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  ents
+)
+
+(defun c:BNUM (/ idx undoStack loop label pt created lastEntry)
+  (if (not (cbt:bnum-dialog))
+    (princ "\n已取消批量编号。")
+    (progn
+      (setq idx 0 undoStack '() loop T)
+      (while loop
+        (setq label (cbt:format-num idx *cbt-bnum-prefix* *cbt-bnum-suffix*
+                                    *cbt-bnum-start* *cbt-bnum-step*
+                                    *cbt-bnum-desc* *cbt-bnum-pad*))
+        (initget "U S")
+        (setq pt (getpoint (strcat "\n指定编号 [" label "] 放置点 [撤销(U)/设置(S)] <结束>: ")))
+        (cond
+          ((null pt)
+            (setq loop nil)
+          )
+          ((= pt "U")
+            (if undoStack
+              (progn
+                (setq lastEntry (car undoStack)
+                      undoStack (cdr undoStack))
+                (foreach e (cdr lastEntry)
+                  (if (and e (entget e)) (entdel e))
+                )
+                (setq idx (car lastEntry))
+                (princ "\n已撤销上一个编号。")
+              )
+              (princ "\n没有可撤销的编号。")
+            )
+          )
+          ((= pt "S")
+            (setq *cbt-bnum-start*
+              (if (= *cbt-bnum-desc* 1)
+                (- *cbt-bnum-start* (* idx *cbt-bnum-step*))
+                (+ *cbt-bnum-start* (* idx *cbt-bnum-step*))
+              )
+            )
+            (if (cbt:bnum-dialog)
+              (setq idx 0)
+            )
+          )
+          ((listp pt)
+            (setq created (cbt:create-number-at pt label *cbt-bnum-height* *cbt-bnum-frame*))
+            (if created
+              (progn
+                (setq undoStack (cons (cons idx created) undoStack))
+                (setq idx (1+ idx))
+              )
+            )
+          )
+        )
+      )
+      (princ (strcat "\n逐点批量编号完成，共放置 " (itoa (length undoStack)) " 个编号。"))
+    )
+  )
+  (princ)
+)
+
+(princ "\n[CadBatchTool] 已加载！可用命令: BPLOT (通用批量打印) / BNUM (逐点批量编号)\n")
+(princ)

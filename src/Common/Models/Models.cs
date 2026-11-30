@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+
+namespace ZwcadBatchPlot;
+
+/// <summary>打印输出目标类型：PDF 文件或实体打印机直打。</summary>
+public enum PlotOutputMode
+{
+    Pdf = 0,
+    PhysicalPrinter = 1
+}
+
+/// <summary>逐点批量编号外框样式。</summary>
+public enum NumberFrameStyle
+{
+    None = 0,
+    Circle = 1,
+    Box = 2
+}
+
+/// <summary>
+/// 统一编号规则配置（供 PDF 批量输出命名与图纸内逐点批量编号共用）。
+/// 支持自定义起始值、递增/递减、步长、补零位数、前缀与后缀。
+/// </summary>
+public sealed class NumberingOptions
+{
+    public string Prefix { get; set; } = "";
+    public string Suffix { get; set; } = "";
+    public int StartNumber { get; set; } = 1;
+    public int Step { get; set; } = 1;
+    public bool Descending { get; set; }
+    /// <summary>补零位数；0 表示不补零（例如 3 表示 001、002）。</summary>
+    public int ZeroPadDigits { get; set; } = 3;
+
+    public int ValueAt(int zeroBasedIndex)
+    {
+        var step = Math.Max(1, Step);
+        var delta = zeroBasedIndex * step;
+        return Descending ? StartNumber - delta : StartNumber + delta;
+    }
+
+    public string FormatValue(int number)
+    {
+        var digits = Math.Max(0, Math.Min(10, ZeroPadDigits));
+        string core;
+        if (digits > 0)
+        {
+            var absText = Math.Abs((long)number).ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
+            core = number < 0 ? "-" + absText : absText;
+        }
+        else
+        {
+            core = number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return (Prefix ?? "") + core + (Suffix ?? "");
+    }
+
+    public string FormatAt(int zeroBasedIndex) => FormatValue(ValueAt(zeroBasedIndex));
+
+    public string FormatPreview(int count = 3, string extension = "")
+    {
+        var samples = new List<string>(count);
+        for (var i = 0; i < count; i++)
+        {
+            samples.Add(FormatAt(i) + extension);
+        }
+
+        return string.Join(" → ", samples);
+    }
+
+    public NumberingOptions Clone() => new()
+    {
+        Prefix = Prefix ?? "",
+        Suffix = Suffix ?? "",
+        StartNumber = StartNumber,
+        Step = Math.Max(1, Step),
+        Descending = Descending,
+        ZeroPadDigits = Math.Max(0, Math.Min(10, ZeroPadDigits))
+    };
+
+    public void Normalize()
+    {
+        Prefix ??= "";
+        Suffix ??= "";
+        if (Step < 1) Step = 1;
+        if (ZeroPadDigits < 0 || ZeroPadDigits > 10) ZeroPadDigits = 3;
+    }
+}
+
+/// <summary>图纸内逐点批量编号配置。</summary>
+public sealed class TextNumberingOptions
+{
+    public NumberingOptions Rule { get; set; } = new();
+    public double TextHeight { get; set; } = 300d;
+    public NumberFrameStyle FrameStyle { get; set; } = NumberFrameStyle.None;
+    /// <summary>外框边距系数（相对字高）。</summary>
+    public double FramePaddingFactor { get; set; } = 0.35d;
+
+    public TextNumberingOptions Clone() => new()
+    {
+        Rule = Rule?.Clone() ?? new NumberingOptions(),
+        TextHeight = TextHeight > 0 ? TextHeight : 300d,
+        FrameStyle = Enum.IsDefined(typeof(NumberFrameStyle), FrameStyle) ? FrameStyle : NumberFrameStyle.None,
+        FramePaddingFactor = FramePaddingFactor > 0 ? FramePaddingFactor : 0.35d
+    };
+
+    public void Normalize()
+    {
+        Rule ??= new NumberingOptions();
+        Rule.Normalize();
+        if (TextHeight <= 0 || double.IsNaN(TextHeight) || double.IsInfinity(TextHeight))
+        {
+            TextHeight = 300d;
+        }
+
+        if (!Enum.IsDefined(typeof(NumberFrameStyle), FrameStyle))
+        {
+            FrameStyle = NumberFrameStyle.None;
+        }
+
+        if (FramePaddingFactor < 0.05d || FramePaddingFactor > 2.0d)
+        {
+            FramePaddingFactor = 0.35d;
+        }
+    }
+}
+
+public sealed class LocalRectangle
+{
+    public double MinX { get; set; }
+    public double MinY { get; set; }
+    public double MaxX { get; set; }
+    public double MaxY { get; set; }
+
+    /// <summary>矩形实际宽度（旋转 UCS 下与包围盒宽度不同），0 表示用 MaxX-MinX。</summary>
+    public double ActualWidth { get; set; }
+    /// <summary>矩形实际高度，同上。</summary>
+    public double ActualHeight { get; set; }
+    /// <summary>矩形 4 个实际角点（WCS），格式 [x0,y0,x1,y1,x2,y2,x3,y3]。null 表示无。</summary>
+    public double[]? CornerPoints { get; set; }
+
+    public static LocalRectangle FromPoints(double x1, double y1, double x2, double y2)
+    {
+        return new LocalRectangle
+        {
+            MinX = Math.Min(x1, x2),
+            MinY = Math.Min(y1, y2),
+            MaxX = Math.Max(x1, x2),
+            MaxY = Math.Max(y1, y2)
+        };
+    }
+
+    public bool Contains(double x, double y, double tolerance = 1e-6)
+    {
+        return x >= MinX - tolerance
+            && x <= MaxX + tolerance
+            && y >= MinY - tolerance
+            && y <= MaxY + tolerance;
+    }
+
+    public bool HasArea(double tolerance = 1e-6)
+    {
+        return Math.Abs(MaxX - MinX) > tolerance
+            && Math.Abs(MaxY - MinY) > tolerance;
+    }
+}
+
+public sealed class PlotJob
+{
+    public bool Selected { get; set; } = true;
+    public bool IsManualWindow { get; set; } = true;
+    public string SourceFile { get; set; } = "";
+    public string OutputFileName => Path.GetFileName(OutputPath);
+    public string DisplayOutputFileName { get; set; } = "";
+    public long SortPriority { get; set; }
+    public string SpaceName { get; set; } = "";
+    public bool IsPaperSpace { get; set; }
+    public int LayoutTabOrder { get; set; } = int.MaxValue;
+    public string BlockName { get; set; } = "";
+    public string BlockHandle { get; set; } = "";
+    public int MatchIndex { get; set; }
+    public string DrawingNumber { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string CadDrawingNumber { get; set; } = "";
+    public string CadTitle { get; set; } = "";
+    public string Date { get; set; } = "";
+    public string Revision { get; set; } = "";
+    public string Phase { get; set; } = "";
+    public string Info1 { get; set; } = "";
+    public string Info2 { get; set; } = "";
+    public string PaperName { get; set; } = "";
+    public string ScaleText { get; set; } = "";
+    public string SizeText { get; set; } = "";
+    public string PaperSizeText { get; set; } = "";
+    public string DetectionNote { get; set; } = "";
+    public double PaperWidthMm { get; set; }
+    public double PaperHeightMm { get; set; }
+    public double MinX { get; set; }
+    public double MinY { get; set; }
+    public double MaxX { get; set; }
+    public double MaxY { get; set; }
+    public bool UsesUserCoordinateSystem { get; set; }
+    public double UcsMinX { get; set; }
+    public double UcsMinY { get; set; }
+    public double UcsMaxX { get; set; }
+    public double UcsMaxY { get; set; }
+    public double UcsOriginX { get; set; }
+    public double UcsOriginY { get; set; }
+    public double UcsOriginZ { get; set; }
+    public double UcsXAxisX { get; set; } = 1d;
+    public double UcsXAxisY { get; set; }
+    public double UcsXAxisZ { get; set; }
+    public double UcsYAxisX { get; set; }
+    public double UcsYAxisY { get; set; } = 1d;
+    public double UcsYAxisZ { get; set; }
+    public string OutputPath { get; set; } = "";
+
+    /// <summary>true = 强制采用“布满图纸(ScaleToFit)”模式打印。</summary>
+    public bool UseFitToPaper { get; set; }
+    /// <summary>指定设备的精确介质名（布满图纸/实体打印机模式直通使用，空则按尺寸/纸名自动匹配）。</summary>
+    public string FixedMediaName { get; set; } = "";
+    /// <summary>是否按纸张短边预留边距。</summary>
+    public bool LeavePaperMargin { get; set; }
+    public double PaperMarginMm { get; set; } = 1d;
+    public double EffectivePaperWidthMm { get; set; }
+    public double EffectivePaperHeightMm { get; set; }
+
+    public bool IsDcsWindow { get; set; }
+    public bool RequireExactPaperSize { get; set; }
+    public bool UseExactWindowScale { get; set; }
+    public bool CustomPaperWasAdded { get; set; }
+    public bool DetectedRequiresCustomPaperRegistration { get; set; }
+    public bool RequiresCustomPaperRegistration { get; set; }
+    public string StyleSheet { get; set; } = "";
+    public double[]? CornerPoints { get; set; }
+}
+
+public enum TitleBlockScanScope
+{
+    AllSpaces,
+    PaperLayouts,
+    CurrentSpace,
+    ModelSpace
+}
+
+public sealed class PaperDetection
+{
+    public string PaperName { get; set; } = "未知";
+    public string ScaleText { get; set; } = "未知";
+    public double ScaleValue { get; set; }
+    public bool IsLong { get; set; }
+    public double PaperWidthMm { get; set; }
+    public double PaperHeightMm { get; set; }
+    public string Note { get; set; } = "";
+    public bool RequiresCustomPaper { get; set; }
+}

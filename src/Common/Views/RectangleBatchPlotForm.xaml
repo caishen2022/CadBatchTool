@@ -1,0 +1,266 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ZwcadBatchPlot.RectangleBatchPlotForm"
+        Title="CAD 通用批量打印 (BPLOT)"
+        Width="940" Height="580"
+        MinWidth="800" MinHeight="500"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        Background="{x:Static SystemColors.ControlBrush}"
+        FontFamily="Microsoft YaHei UI"
+        FontSize="11"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="WpfUi.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <DockPanel LastChildFill="True">
+        <!-- 底部状态栏与开始打印按钮 -->
+        <Border DockPanel.Dock="Bottom" Padding="10,6" BorderBrush="#D0D7DE" BorderThickness="0,1,0,0"
+                Background="{x:Static SystemColors.ControlBrush}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="_status" Grid.Column="0" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" Foreground="#333333" />
+                <Button x:Name="_printButton" Grid.Column="1" Content="开始打印" MinWidth="112" Height="28"
+                        Style="{StaticResource PluginButtonStyle}"
+                        Background="#0078D7" Foreground="White" BorderBrush="#005FAA"
+                        FontWeight="SemiBold"
+                        Click="PrintOrStop_Click" />
+            </Grid>
+        </Border>
+
+        <!-- 顶部控制区 -->
+        <StackPanel DockPanel.Dock="Top" Margin="10,8,10,4">
+            <!-- 第 1 行：扫描与工具操作 -->
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="_scanObjectsBtn" Content="框选图框扫描" MinWidth="104" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Background="#EBF3FC" BorderBrush="#7EB4EA"
+                        Click="ScanSelectedObjects_Click"
+                        ToolTip="在 CAD 中框选或点选矩形图框（自动识别闭合多段线、四直线矩形、块参照外框）；未拾取时右键可选扫描范围。" />
+                <Button x:Name="_scanCurrentBtn" Content="扫描当前图" MinWidth="92" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Click="ScanCurrentDrawing_Click"
+                        ToolTip="扫描当前模型/布局中的全部矩形图框。" />
+                <Button x:Name="_clearBtn" Content="清空清单" MinWidth="80" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Click="ClearRows_Click" />
+                <Rectangle Width="1" Height="16" Fill="#CDD2D8" Margin="4,0,10,0" VerticalAlignment="Center" />
+                <Button x:Name="_batchNumberBtn" Content="逐点编号 (BNUM)" MinWidth="118" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Click="BatchNumber_Click"
+                        ToolTip="启动图纸内逐点批量编号工具（支持递增/递减、步长、补零、前后缀与圆圈/方框）。" />
+                <Button x:Name="_sortSettingsBtn" Content="排序设置" MinWidth="78" Height="26"
+                        Style="{StaticResource PluginButtonStyle}" Margin="0,0,6,0"
+                        Click="SortSettings_Click"
+                        ToolTip="切换从左到右或从上到下的空间排列顺序。" />
+                <Button x:Name="_scaleSettingsBtn" Content="比例与识别设置" MinWidth="106" Height="26"
+                        Style="{StaticResource PluginButtonStyle}"
+                        Click="ScaleSettings_Click"
+                        ToolTip="管理标准比例库、纸张匹配容差、四直线矩形识别与打印选项。" />
+            </StackPanel>
+
+            <!-- 第 2 行：输出方式、设备、打印样式 -->
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="120" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="165" />
+                    <ColumnDefinition Width="56" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="输出方式:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="_outputModeCombo" Grid.Column="1" Height="24" VerticalContentAlignment="Center"
+                          Margin="0,0,10,0" SelectionChanged="OutputMode_SelectionChanged">
+                    <ComboBoxItem Content="输出 PDF" />
+                    <ComboBoxItem Content="实体打印机" />
+                </ComboBox>
+
+                <TextBlock Grid.Column="2" Text="打印设备:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="_deviceCombo" Grid.Column="3" Height="24" VerticalContentAlignment="Center"
+                          Margin="0,0,10,0" SelectionChanged="Device_SelectionChanged" />
+
+                <TextBlock Grid.Column="4" Text="样式(CTB):" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="_styleCombo" Grid.Column="5" Height="24" VerticalContentAlignment="Center"
+                          Margin="0,0,4,0" SelectionChanged="Style_SelectionChanged" />
+                <Button x:Name="_styleSettingsButton" Grid.Column="6" Content="编辑" Height="24"
+                        Style="{StaticResource PluginButtonStyle}" IsEnabled="False"
+                        Click="StyleSettings_Click" />
+            </Grid>
+
+            <!-- 第 3 行：比例调整策略、统一纸张、留白 -->
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <TextBlock Text="比例策略:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="_scaleModeCombo" Width="156" Height="24" VerticalContentAlignment="Center"
+                          Margin="0,0,10,0" SelectionChanged="ScaleMode_SelectionChanged">
+                    <ComboBoxItem Content="自动匹配标准比例" />
+                    <ComboBoxItem Content="布满图纸 (Fit)" />
+                </ComboBox>
+
+                <StackPanel x:Name="_fitPaperPanel" Orientation="Horizontal" Margin="0,0,10,0" Visibility="Collapsed">
+                    <TextBlock Text="统一纸张:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="_fitPaperCombo" Width="250" Height="24" VerticalContentAlignment="Center"
+                              SelectionChanged="FitPaper_SelectionChanged" />
+                </StackPanel>
+
+                <CheckBox x:Name="_leaveMarginCheck" Content="留白" VerticalAlignment="Center"
+                          Margin="0,0,4,0" Checked="LeaveMargin_Changed" Unchecked="LeaveMargin_Changed"
+                          ToolTip="标准比例模式下：正数扩大纸张并保持原比例，负数保持原纸张并居中缩小内容。" />
+                <ComboBox x:Name="_marginCombo" Width="62" Height="24" VerticalContentAlignment="Center"
+                          Margin="0,0,4,0" SelectionChanged="Margin_SelectionChanged" />
+                <TextBlock Text="mm" VerticalAlignment="Center" Margin="0,0,12,0" />
+
+                <CheckBox x:Name="_includeNonStdCheck" Content="包含非标比例矩形" VerticalAlignment="Center"
+                          Checked="IncludeNonStd_Changed" Unchecked="IncludeNonStd_Changed"
+                          ToolTip="勾选后，不符合 A0~A4 标准比例的矩形框也会被扫描进清单（建议配合布满图纸模式使用）。" />
+            </StackPanel>
+
+            <!-- 第 4~5 行：PDF 输出目录与自定义编号命名规则（仅输出 PDF 时显示） -->
+            <Border x:Name="_pdfSection" Margin="0,8,0,0" Padding="8,6"
+                    Background="#F8FAFC" BorderBrush="#D0D7DE" BorderThickness="1" CornerRadius="3">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="136" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="72" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="保存目录:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <ComboBox x:Name="_savePathModeCombo" Grid.Column="1" Height="24"
+                                  VerticalContentAlignment="Center" Margin="0,0,6,0"
+                                  SelectionChanged="SavePathMode_SelectionChanged">
+                            <ComboBoxItem Content="源文件路径" />
+                            <ComboBoxItem Content="源文件路径/PDF" />
+                            <ComboBoxItem Content="指定文件夹" />
+                        </ComboBox>
+                        <TextBox x:Name="_outputDirectoryBox" Grid.Column="2" Height="24"
+                                 VerticalContentAlignment="Center" Margin="0,0,6,0"
+                                 TextChanged="OutputDirectory_TextChanged" />
+                        <Button x:Name="_browseBtn" Grid.Column="3" Content="浏览..." Height="24"
+                                Style="{StaticResource PluginButtonStyle}" Margin="0,0,10,0"
+                                Click="BrowseOutputDirectory_Click" />
+                        <CheckBox x:Name="_mergePdfCheck" Grid.Column="4" Content="合并为单个 PDF (带书签)"
+                                  VerticalAlignment="Center"
+                                  Checked="MergePdf_Changed" Unchecked="MergePdf_Changed" />
+                    </Grid>
+
+                    <!-- PDF 编号命名规则 -->
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <TextBlock Text="文件编号:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="前缀" VerticalAlignment="Center" Foreground="#555" Margin="0,0,3,0" />
+                        <TextBox x:Name="_pdfPrefixBox" Width="64" Height="22" VerticalContentAlignment="Center"
+                                 Margin="0,0,8,0" TextChanged="PdfNumbering_Changed" />
+                        <TextBlock Text="起始" VerticalAlignment="Center" Foreground="#555" Margin="0,0,3,0" />
+                        <TextBox x:Name="_pdfStartBox" Width="48" Height="22" VerticalContentAlignment="Center"
+                                 Margin="0,0,8,0" TextChanged="PdfNumbering_Changed" />
+                        <ComboBox x:Name="_pdfDirCombo" Width="74" Height="22" VerticalContentAlignment="Center"
+                                  Margin="0,0,8,0" SelectionChanged="PdfNumberingCombo_Changed">
+                            <ComboBoxItem Content="递增 (+)" />
+                            <ComboBoxItem Content="递减 (-)" />
+                        </ComboBox>
+                        <TextBlock Text="步长" VerticalAlignment="Center" Foreground="#555" Margin="0,0,3,0" />
+                        <TextBox x:Name="_pdfStepBox" Width="38" Height="22" VerticalContentAlignment="Center"
+                                 Margin="0,0,8,0" TextChanged="PdfNumbering_Changed" />
+                        <TextBlock Text="补零" VerticalAlignment="Center" Foreground="#555" Margin="0,0,3,0" />
+                        <ComboBox x:Name="_pdfPadCombo" Width="68" Height="22" VerticalContentAlignment="Center"
+                                  Margin="0,0,8,0" SelectionChanged="PdfNumberingCombo_Changed" />
+                        <TextBlock Text="后缀" VerticalAlignment="Center" Foreground="#555" Margin="0,0,3,0" />
+                        <TextBox x:Name="_pdfSuffixBox" Width="56" Height="22" VerticalContentAlignment="Center"
+                                 Margin="0,0,10,0" TextChanged="PdfNumbering_Changed" />
+                        <TextBlock x:Name="_pdfNamingPreview" VerticalAlignment="Center"
+                                   Foreground="#0969DA" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- 矩形图框清单表格 -->
+        <DataGrid x:Name="_grid" Style="{StaticResource PluginGridStyle}"
+                  Margin="10,4,10,6"
+                  AutoGenerateColumns="False"
+                  SelectionMode="Extended" SelectionUnit="FullRow"
+                  HeadersVisibility="Column"
+                  CanUserSortColumns="False"
+                  GridLinesVisibility="Horizontal"
+                  SelectionChanged="Grid_SelectionChanged"
+                  ContextMenuOpening="Grid_ContextMenuOpening">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding Selected}" Value="False" />
+                                <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Foreground" Value="Gray" />
+                            <Setter Property="Background" Value="#F7F7F7" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="序号" Binding="{Binding SequenceText}" Width="66" IsReadOnly="True" />
+                <DataGridTemplateColumn Header="预览" Width="62">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Content="预览" Padding="6,0" MinHeight="20"
+                                    Style="{StaticResource PluginButtonStyle}"
+                                    Click="PreviewButton_Click" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="打印" Width="52">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      IsChecked="{Binding Selected, UpdateSourceTrigger=PropertyChanged}"
+                                      Click="PrintCheck_Click" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="输出编号 / 文件名" Binding="{Binding OutputDisplayName}"
+                                    Width="*" MinWidth="170" IsReadOnly="True" />
+                <DataGridTextColumn Header="空间" Binding="{Binding SpaceName}"
+                                    Width="76" IsReadOnly="True" />
+                <DataGridTextColumn Header="图框尺寸" Binding="{Binding SizeText}"
+                                    Width="128" IsReadOnly="True" />
+                <DataGridTemplateColumn x:Name="_paperChoiceColumn" Header="纸张尺寸 / 比例" Width="250" MinWidth="200">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ComboBox ItemsSource="{Binding PaperOptions}"
+                                      SelectedItem="{Binding PaperChoice, UpdateSourceTrigger=PropertyChanged}"
+                                      VerticalAlignment="Center"
+                                      IsEnabled="{Binding AllowPerRowPaperChoice}"
+                                      SelectionChanged="PaperChoice_SelectionChanged" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+            <DataGrid.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="_batchPaperItem" Header="批量修改纸张/比例..." Click="BatchChangePaper_Click" />
+                    <Separator />
+                    <MenuItem Header="全选打印" Click="SelectAll_Click" />
+                    <MenuItem Header="反选打印" Click="InvertSelect_Click" />
+                    <MenuItem Header="标记为不打印" Click="MarkNotPrint_Click" />
+                    <Separator />
+                    <MenuItem Header="从清单移除" Click="DeleteHighlighted_Click" />
+                </ContextMenu>
+            </DataGrid.ContextMenu>
+        </DataGrid>
+    </DockPanel>
+</Window>

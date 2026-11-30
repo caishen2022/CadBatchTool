@@ -1,0 +1,63 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ZwcadBatchPlot.ScaleSettingsDialog"
+        Title="比例库与识别设置"
+        Width="420" Height="420"
+        MinWidth="380" MinHeight="360"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen"
+        Background="{x:Static SystemColors.ControlBrush}"
+        FontFamily="Microsoft YaHei UI"
+        FontSize="11"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="WpfUi.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <DockPanel Margin="12,10,12,12" LastChildFill="True">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="关闭" MinWidth="80" Height="26"
+                    Style="{StaticResource PluginButtonStyle}" IsCancel="True"
+                    Click="Close_Click" />
+        </StackPanel>
+
+        <GroupBox DockPanel.Dock="Top" Header="扫描与打印常规选项" Padding="8,6" Margin="0,0,0,8">
+            <StackPanel>
+                <CheckBox x:Name="_fourLineCheck" Content="识别 4 条独立直线 / 开放多段线围成的矩形图框"
+                          Margin="0,2,0,4" Checked="Option_Changed" Unchecked="Option_Changed" />
+                <CheckBox x:Name="_hideFrameCheck" Content="打印时隐藏最外层图框线（四边各内退 1mm）"
+                          Margin="0,2,0,4" Checked="Option_Changed" Unchecked="Option_Changed" />
+                <CheckBox x:Name="_transparencyCheck" Content="打印透明度"
+                          Margin="0,2,0,4" Checked="Option_Changed" Unchecked="Option_Changed" />
+                <CheckBox x:Name="_objectLineweightCheck" Content="按对象线宽打印"
+                          Margin="0,2,0,4" Checked="Option_Changed" Unchecked="Option_Changed" />
+                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                    <TextBlock Text="纸张匹配容差 (mm):" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox x:Name="_toleranceBox" Width="64" Height="22" VerticalContentAlignment="Center"
+                             LostFocus="Tolerance_LostFocus" />
+                </StackPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Header="支持的标准比例列表（自动匹配模式使用）" Padding="8,6">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
+                    <TextBox x:Name="_newScaleBox" Width="120" Height="24" VerticalContentAlignment="Center"
+                             Margin="0,0,6,0" ToolTip="输入如 1:125、125 或 2:1" />
+                    <Button Content="添加比例" MinWidth="74" Height="24" Margin="0,0,6,0"
+                            Style="{StaticResource PluginButtonStyle}" Click="AddScale_Click" />
+                    <Button Content="删除选中" MinWidth="74" Height="24" Margin="0,0,6,0"
+                            Style="{StaticResource PluginButtonStyle}" Click="RemoveScale_Click" />
+                    <Button Content="恢复默认" MinWidth="74" Height="24"
+                            Style="{StaticResource PluginButtonStyle}" Click="ResetScales_Click" />
+                </StackPanel>
+                <ListBox x:Name="_scaleList" SelectionMode="Extended" />
+            </DockPanel>
+        </GroupBox>
+    </DockPanel>
+</Window>
