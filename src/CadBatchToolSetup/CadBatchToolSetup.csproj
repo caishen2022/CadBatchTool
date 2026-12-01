@@ -9,10 +9,10 @@
     <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>CadBatchToolSetup</AssemblyName>
     <RootNamespace>CadBatchToolSetup</RootNamespace>
-    <Version>1.4.0</Version>
-    <AssemblyVersion>1.4.0</AssemblyVersion>
-    <FileVersion>1.4.0</FileVersion>
-    <InformationalVersion>1.4.0</InformationalVersion>
+    <Version>1.4.1</Version>
+    <AssemblyVersion>1.4.1</AssemblyVersion>
+    <FileVersion>1.4.1</FileVersion>
+    <InformationalVersion>1.4.1</InformationalVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>$(RepoRoot)dist\setup\</OutputPath>
   </PropertyGroup>

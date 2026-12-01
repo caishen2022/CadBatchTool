@@ -103,8 +103,11 @@ public sealed partial class LengthAreaStatDialog : Window
 
     private void RefreshDisplay()
     {
+        var compHint = _summary.CompositeClosedCount > 0
+            ? $"（含多线段围合 {_summary.CompositeClosedCount} 个）"
+            : "";
         _countSummaryText.Text =
-            $"共统计 {_summary.TotalObjectCount} 个有效对象（其中曲线 {_summary.CurveCount} 个，闭合图形 {_summary.ClosedObjectCount} 个，涉及 {_summary.Layers.Count} 个图层）";
+            $"共统计 {_summary.TotalObjectCount} 个有效对象（其中曲线 {_summary.CurveCount} 个，闭合图形 {_summary.ClosedObjectCount} 个{compHint}，涉及 {_summary.Layers.Count} 个图层）";
         _totalLengthText.Text = FormatLength(_summary.TotalLength);
         _totalAreaText.Text = FormatArea(_summary.TotalArea);
 

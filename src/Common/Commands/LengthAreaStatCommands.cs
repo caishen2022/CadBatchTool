@@ -26,6 +26,7 @@ public sealed class LengthAreaStatSummary
     public int CurveCount { get; set; }
     public double TotalLength { get; set; }
     public int ClosedObjectCount { get; set; }
+    public int CompositeClosedCount { get; set; }
     public double TotalArea { get; set; }
     public List<LayerStatItem> Layers { get; set; } = new();
 }
@@ -142,12 +143,14 @@ public static class LengthAreaStatCommands
         var fmt = "F" + options.DecimalPlaces.ToString(CultureInfo.InvariantCulture);
         var lenStr = (summary.TotalLength * options.LengthFactor).ToString(fmt, CultureInfo.InvariantCulture) + options.LengthUnitSuffix;
         var areaStr = (summary.TotalArea * options.AreaFactor).ToString(fmt, CultureInfo.InvariantCulture) + options.AreaUnitSuffix;
-        editor.WriteMessage($"\n[BSTAT] 共 {summary.TotalObjectCount} 个对象 | 总长度 = {lenStr} | 闭合图形 {summary.ClosedObjectCount} 个，总面积 = {areaStr}");
+        var compHint = summary.CompositeClosedCount > 0 ? $"（含多线段围合 {summary.CompositeClosedCount} 个）" : "";
+        editor.WriteMessage($"\n[BSTAT] 共 {summary.TotalObjectCount} 个对象 | 总长度 = {lenStr} | 闭合图形 {summary.ClosedObjectCount} 个{compHint}，总面积 = {areaStr}");
     }
 
     private static LengthAreaStatSummary ComputeStatistics(Database db, ObjectId[] objectIds)
     {
         var byLayer = new Dictionary<string, LayerStatItem>(StringComparer.OrdinalIgnoreCase);
+        var openCurves = new List<(Curve Curve, string Layer)>();
 
         LayerStatItem GetLayer(string layerName)
         {
@@ -195,6 +198,11 @@ public static class LengthAreaStatCommands
                 {
                     hasArea = true;
                     counted = true;
+                }
+                else if (hasLength)
+                {
+                    // 非独立闭合的开放线段/圆弧/多段线，纳入多线段围合闭合区域分析
+                    openCurves.Add((curve, entity.Layer));
                 }
             }
             else if (entity is Region region)
@@ -247,6 +255,15 @@ public static class LengthAreaStatCommands
             }
         }
 
+        // 分析多条开放线段/圆弧/多段线首尾围合形成的闭合图形面积
+        var compositeLoops = ClosedLoopAreaAnalyzer.ExtractClosedLoops(openCurves);
+        foreach (var loop in compositeLoops)
+        {
+            var layer = GetLayer(loop.DominantLayer);
+            layer.ClosedObjectCount++;
+            layer.TotalArea += loop.Area;
+        }
+
         tr.Commit();
 
         var layers = byLayer.Values
@@ -261,6 +278,7 @@ public static class LengthAreaStatCommands
             CurveCount = layers.Sum(l => l.CurveCount),
             TotalLength = layers.Sum(l => l.TotalLength),
             ClosedObjectCount = layers.Sum(l => l.ClosedObjectCount),
+            CompositeClosedCount = compositeLoops.Count,
             TotalArea = layers.Sum(l => l.TotalArea),
             Layers = layers
         };

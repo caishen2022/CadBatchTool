@@ -13,7 +13,7 @@ public static class SetupEngine
 {
     public const string AppKeyName = "CadBatchTool";
     public const string DisplayName = "CadBatchTool - AutoCAD 批量打印、编号、坐标标注、统计与图纸清洗插件";
-    public const string AppVersion = "1.4.0";
+    public const string AppVersion = "1.4.1";
     private const string PayloadResourceName = "CadBatchToolSetup.Payload.zip";
 
     public static string DefaultInstallDir =>

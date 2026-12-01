@@ -1396,11 +1396,488 @@
   )
 )
 
-;;; 返回 (list totalCount totalLen closedCount totalArea layerList)
+;;; ============================================================================
+;;; 多线段/曲线围合闭合图形面积引擎 (AutoLISP 2D 平面半边面遍历)
+;;; 自动识别由多条开放直线、圆弧、开放多段线、样条曲线围合而成的闭合区域面积
+;;; ============================================================================
+
+(defun cbt:pt2d (p) (list (float (car p)) (float (cadr p))))
+
+(defun cbt:dist2d (a b)
+  (distance (list (car a) (cadr a)) (list (car b) (cadr b)))
+)
+
+(defun cbt:shoelace-chain (pts / acc p1 p2)
+  (setq acc 0.0)
+  (while (cdr pts)
+    (setq p1 (car pts) p2 (cadr pts))
+    (setq acc (+ acc (* 0.5 (- (* (car p1) (cadr p2)) (* (car p2) (cadr p1))))))
+    (setq pts (cdr pts))
+  )
+  acc
+)
+
+(defun cbt:sample-curve-range (ent pStart pEnd steps / pts i par pt)
+  (setq pts '() i 0)
+  (while (<= i steps)
+    (setq par (+ pStart (* (- pEnd pStart) (/ (float i) (float steps)))))
+    (setq pt (vl-catch-all-apply 'vlax-curve-getpointatparam (list ent par)))
+    (if (listp pt) (setq pts (cons (cbt:pt2d pt) pts)))
+    (setq i (1+ i))
+  )
+  (reverse pts)
+)
+
+;;; 将单条开放曲线拆解为 (list kind lay pts len) 列表；kind=0 直线段，kind=1 曲线折线链
+(defun cbt:curve-to-prim-edges (ent etype lay / p1 p2 len endP startP segCnt i a b m midChord d0 d1 slen pts out)
+  (setq out '())
+  (cond
+    ((= etype "LINE")
+      (setq p1 (vl-catch-all-apply 'vlax-curve-getstartpoint (list ent))
+            p2 (vl-catch-all-apply 'vlax-curve-getendpoint   (list ent)))
+      (if (and (listp p1) (listp p2))
+        (progn
+          (setq p1 (cbt:pt2d p1) p2 (cbt:pt2d p2) len (cbt:dist2d p1 p2))
+          (if (> len 1e-6)
+            (setq out (list (list 0 lay (list p1 p2) len)))
+          )
+        )
+      )
+    )
+    ((= etype "LWPOLYLINE")
+      (setq endP (vl-catch-all-apply 'vlax-curve-getendparam (list ent)))
+      (if (and (numberp endP) (>= endP 1.0))
+        (progn
+          (setq segCnt (fix (+ endP 1e-6)) i 0)
+          (while (< i segCnt)
+            (setq a (vl-catch-all-apply 'vlax-curve-getpointatparam (list ent (float i)))
+                  b (vl-catch-all-apply 'vlax-curve-getpointatparam (list ent (float (1+ i))))
+                  m (vl-catch-all-apply 'vlax-curve-getpointatparam (list ent (+ i 0.5))))
+            (if (and (listp a) (listp b))
+              (progn
+                (setq a (cbt:pt2d a) b (cbt:pt2d b))
+                (setq d0 (vl-catch-all-apply 'vlax-curve-getdistatparam (list ent (float i)))
+                      d1 (vl-catch-all-apply 'vlax-curve-getdistatparam (list ent (float (1+ i)))))
+                (setq slen (if (and (numberp d0) (numberp d1)) (abs (- d1 d0)) (cbt:dist2d a b)))
+                (if (> slen 1e-6)
+                  (progn
+                    (setq midChord (list (* 0.5 (+ (car a) (car b))) (* 0.5 (+ (cadr a) (cadr b)))))
+                    (if (or (not (listp m)) (< (cbt:dist2d (cbt:pt2d m) midChord) 1e-4))
+                      (setq out (cons (list 0 lay (list a b) slen) out))
+                      (progn
+                        (setq pts (cbt:sample-curve-range ent (float i) (float (1+ i)) 24))
+                        (if (>= (length pts) 2)
+                          (setq out (cons (list 1 lay pts slen) out))
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+            (setq i (1+ i))
+          )
+        )
+      )
+    )
+    (T
+      (setq startP (vl-catch-all-apply 'vlax-curve-getstartparam (list ent))
+            endP   (vl-catch-all-apply 'vlax-curve-getendparam   (list ent)))
+      (if (and (numberp startP) (numberp endP) (> (abs (- endP startP)) 1e-9))
+        (progn
+          (setq len (vl-catch-all-apply 'vlax-curve-getdistatparam (list ent endP)))
+          (if (and (numberp len) (> len 1e-6))
+            (progn
+              (setq pts (cbt:sample-curve-range ent startP endP 36))
+              (if (>= (length pts) 2)
+                (setq out (list (list 1 lay pts len)))
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (reverse out)
+)
+
+;;; 点投影到直线段内部检测，成功返回参数 t in (eps, 1-eps)
+(defun cbt:proj-pt-inside-seg (pt a b tol / dx dy lenSq len proj eps cx cy)
+  (setq dx (- (car b) (car a))
+        dy (- (cadr b) (cadr a))
+        lenSq (+ (* dx dx) (* dy dy)))
+  (if (< lenSq 1e-12)
+    nil
+    (progn
+      (setq len (sqrt lenSq)
+            proj (/ (+ (* (- (car pt) (car a)) dx) (* (- (cadr pt) (cadr a)) dy)) lenSq)
+            eps (max 1e-6 (/ tol (max len 1e-6))))
+      (if (and (> proj eps) (< proj (- 1.0 eps)))
+        (progn
+          (setq cx (+ (car a) (* dx proj))
+                cy (+ (cadr a) (* dy proj)))
+          (if (<= (cbt:dist2d pt (list cx cy)) tol) proj nil)
+        )
+        nil
+      )
+    )
+  )
+)
+
+;;; 切分直线段的 T 型接点与严格 X 型交点
+(defun cbt:split-straight-edges (straights curves tol / n i j si sj a1 a2 b1 b2 splits
+                                 dax day dbx dby denom qpx qpy tA tB epsA epsB
+                                 ts prevT out ax ay bx by curPt segLen c pS pE)
+  (setq n (length straights))
+  (if (= n 0)
+    '()
+    (progn
+      (setq splits '() i 0)
+      (while (< i n)
+        (setq splits (cons (cons i '()) splits) i (1+ i))
+      )
+      ;; 1. 曲线端点落在直线内部
+      (foreach c curves
+        (setq pS (car (nth 2 c)) pE (last (nth 2 c)) i 0)
+        (while (< i n)
+          (setq si (nth i straights) a1 (car (nth 2 si)) a2 (cadr (nth 2 si)))
+          (if (setq tA (cbt:proj-pt-inside-seg pS a1 a2 tol))
+            (setq splits (subst (cons i (cons tA (cdr (assoc i splits)))) (assoc i splits) splits))
+          )
+          (if (setq tA (cbt:proj-pt-inside-seg pE a1 a2 tol))
+            (setq splits (subst (cons i (cons tA (cdr (assoc i splits)))) (assoc i splits) splits))
+          )
+          (setq i (1+ i))
+        )
+      )
+      ;; 2. 直线对直线 T 型接点与 X 交点（规模 <= 600 时启用全对检测）
+      (if (<= n 600)
+        (progn
+          (setq i 0)
+          (while (< i n)
+            (setq si (nth i straights) a1 (car (nth 2 si)) a2 (cadr (nth 2 si)))
+            (setq j (1+ i))
+            (while (< j n)
+              (setq sj (nth j straights) b1 (car (nth 2 sj)) b2 (cadr (nth 2 sj)))
+              ;; 包围盒快筛
+              (if (and (<= (min (car a1) (car a2)) (+ (max (car b1) (car b2)) tol))
+                       (>= (+ (max (car a1) (car a2)) tol) (min (car b1) (car b2)))
+                       (<= (min (cadr a1) (cadr a2)) (+ (max (cadr b1) (cadr b2)) tol))
+                       (>= (+ (max (cadr a1) (cadr a2)) tol) (min (cadr b1) (cadr b2))))
+                (progn
+                  (if (setq tA (cbt:proj-pt-inside-seg b1 a1 a2 tol))
+                    (setq splits (subst (cons i (cons tA (cdr (assoc i splits)))) (assoc i splits) splits)))
+                  (if (setq tA (cbt:proj-pt-inside-seg b2 a1 a2 tol))
+                    (setq splits (subst (cons i (cons tA (cdr (assoc i splits)))) (assoc i splits) splits)))
+                  (if (setq tB (cbt:proj-pt-inside-seg a1 b1 b2 tol))
+                    (setq splits (subst (cons j (cons tB (cdr (assoc j splits)))) (assoc j splits) splits)))
+                  (if (setq tB (cbt:proj-pt-inside-seg a2 b1 b2 tol))
+                    (setq splits (subst (cons j (cons tB (cdr (assoc j splits)))) (assoc j splits) splits)))
+
+                  (setq dax (- (car a2) (car a1)) day (- (cadr a2) (cadr a1))
+                        dbx (- (car b2) (car b1)) dby (- (cadr b2) (cadr b1))
+                        denom (- (* dax dby) (* day dbx)))
+                  (if (> (abs denom) (* 1e-10 (nth 3 si) (nth 3 sj)))
+                    (progn
+                      (setq qpx (- (car b1) (car a1)) qpy (- (cadr b1) (cadr a1))
+                            tA (/ (- (* qpx dby) (* qpy dbx)) denom)
+                            tB (/ (- (* qpx day) (* qpy dax)) denom)
+                            epsA (max 1e-6 (/ tol (max (nth 3 si) 1e-6)))
+                            epsB (max 1e-6 (/ tol (max (nth 3 sj) 1e-6))))
+                      (if (and (>= tA (- epsA)) (<= tA (+ 1.0 epsA))
+                               (>= tB (- epsB)) (<= tB (+ 1.0 epsB)))
+                        (progn
+                          (if (and (> tA epsA) (< tA (- 1.0 epsA)))
+                            (setq splits (subst (cons i (cons tA (cdr (assoc i splits)))) (assoc i splits) splits)))
+                          (if (and (> tB epsB) (< tB (- 1.0 epsB)))
+                            (setq splits (subst (cons j (cons tB (cdr (assoc j splits)))) (assoc j splits) splits)))
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+              (setq j (1+ j))
+            )
+            (setq i (1+ i))
+          )
+        )
+      )
+      ;; 3. 按参数切分直线
+      (setq out '() i 0)
+      (while (< i n)
+        (setq si (nth i straights)
+              a1 (car (nth 2 si)) a2 (cadr (nth 2 si))
+              ts (cdr (assoc i splits)))
+        (if (not ts)
+          (setq out (cons si out))
+          (progn
+            (setq ts (vl-sort ts '<)
+                  prevT 0.0
+                  epsA (max 1e-6 (/ tol (max (nth 3 si) 1e-6))))
+            (foreach tA ts
+              (if (and (> tA (+ prevT epsA)) (< tA (- 1.0 epsA)))
+                (progn
+                  (setq ax (+ (car a1) (* (- (car a2) (car a1)) prevT))
+                        ay (+ (cadr a1) (* (- (cadr a2) (cadr a1)) prevT))
+                        bx (+ (car a1) (* (- (car a2) (car a1)) tA))
+                        by (+ (cadr a1) (* (- (cadr a2) (cadr a1)) tA))
+                        segLen (cbt:dist2d (list ax ay) (list bx by)))
+                  (if (> segLen 1e-6)
+                    (setq out (cons (list 0 (nth 1 si) (list (list ax ay) (list bx by)) segLen) out))
+                  )
+                  (setq prevT tA)
+                )
+              )
+            )
+            (setq ax (+ (car a1) (* (- (car a2) (car a1)) prevT))
+                  ay (+ (cadr a1) (* (- (cadr a2) (cadr a1)) prevT))
+                  segLen (cbt:dist2d (list ax ay) a2))
+            (if (> segLen 1e-6)
+              (setq out (cons (list 0 (nth 1 si) (list (list ax ay) a2) segLen) out))
+            )
+          )
+        )
+        (setq i (1+ i))
+      )
+      (reverse out)
+    )
+  )
+)
+
+;;; 返回多线段围合闭合区域列表，每项为 (list dominantLayer area)
+(defun cbt:extract-composite-areas (openCurves / tol straights curves item prims p
+                                    verts nextVid vFindOrAdd edges nextEid
+                                    dedupKeys u v key pts midPt aU aV
+                                    degMap changed keepEdges e activeMap
+                                    outMap heList he twinList visited
+                                    startHe cur cycle closed step maxStep
+                                    eData dir targetV oList tIdx nIdx nextHe
+                                    sArea ePts visitCnt cntItem layLens bCnt bestLay bestLen
+                                    results)
+  (setq tol 1e-3 results '())
+  (if (< (length openCurves) 2)
+    results
+    (progn
+      ;; 1. 拆解原始几何边
+      (setq straights '() curves '())
+      (foreach item openCurves
+        (setq prims (cbt:curve-to-prim-edges (nth 0 item) (nth 1 item) (nth 2 item)))
+        (foreach p prims
+          (if (= (nth 0 p) 0)
+            (setq straights (cons p straights))
+            (setq curves (cons p curves))
+          )
+        )
+      )
+      (setq straights (cbt:split-straight-edges (reverse straights) (reverse curves) tol))
+      (setq prims (append straights (reverse curves)))
+      (if (< (length prims) 2)
+        results
+        (progn
+          ;; 2. 端点容差吸附构造顶点表 + 边去重
+          (setq verts '() nextVid 0 edges '() nextEid 0 dedupKeys '())
+          (defun vFindOrAdd (pt / found bestD bestId vItem d)
+            (setq bestId nil bestD (+ tol 1e-9))
+            (foreach vItem verts
+              (setq d (cbt:dist2d pt (cdr vItem)))
+              (if (<= d bestD)
+                (setq bestD d bestId (car vItem))
+              )
+            )
+            (if bestId
+              bestId
+              (progn
+                (setq bestId nextVid nextVid (1+ nextVid)
+                      verts (cons (cons bestId pt) verts))
+                bestId
+              )
+            )
+          )
+          (foreach p prims
+            (setq pts (nth 2 p)
+                  u (vFindOrAdd (car pts))
+                  v (vFindOrAdd (last pts)))
+            (if (/= u v)
+              (progn
+                (if (= (nth 0 p) 0)
+                  (setq key (list 0 (min u v) (max u v)))
+                  (progn
+                    (setq midPt (nth (/ (length pts) 2) pts))
+                    (setq key (list 1 (min u v) (max u v)
+                                    (fix (+ (/ (car midPt) tol) 0.5))
+                                    (fix (+ (/ (cadr midPt) tol) 0.5))))
+                  )
+                )
+                (if (not (member key dedupKeys))
+                  (progn
+                    (setq dedupKeys (cons key dedupKeys))
+                    ;; 吸附后的精确起终点替换首尾，消除微小缝隙
+                    (setq pts (append (list (cdr (assoc u verts)))
+                                      (cdr (reverse (cdr (reverse pts))))
+                                      (list (cdr (assoc v verts)))))
+                    (setq aU (angle (nth 0 pts) (nth 1 pts))
+                          aV (angle (last pts) (nth (- (length pts) 2) pts)))
+                    ;; 边结构: (list eid u v lay pts len aU aV)
+                    (setq edges (cons (list nextEid u v (nth 1 p) pts (nth 3 p) aU aV) edges)
+                          nextEid (1+ nextEid))
+                  )
+                )
+              )
+            )
+          )
+
+          ;; 3. 迭代剪枝度 <= 1 的悬空边（2-core）
+          (setq changed T)
+          (while changed
+            (setq changed nil degMap '())
+            (foreach e edges
+              (setq u (nth 1 e) v (nth 2 e))
+              (setq degMap
+                (if (assoc u degMap)
+                  (subst (cons u (1+ (cdr (assoc u degMap)))) (assoc u degMap) degMap)
+                  (cons (cons u 1) degMap)))
+              (setq degMap
+                (if (assoc v degMap)
+                  (subst (cons v (1+ (cdr (assoc v degMap)))) (assoc v degMap) degMap)
+                  (cons (cons v 1) degMap)))
+            )
+            (setq keepEdges '())
+            (foreach e edges
+              (if (and (>= (cdr (assoc (nth 1 e) degMap)) 2)
+                       (>= (cdr (assoc (nth 2 e) degMap)) 2))
+                (setq keepEdges (cons e keepEdges))
+                (setq changed T)
+              )
+            )
+            (setq edges keepEdges)
+          )
+
+          (if (< (length edges) 2)
+            results
+            (progn
+              ;; 4. 构造半边表与每顶点逆时针排序出边列表
+              ;; 半边编码: he = eid * 2 + dir (dir=0: u->v, dir=1: v->u), twin = (boole 6 he 1)
+              (setq activeMap '() outMap '())
+              (foreach e edges
+                (setq activeMap (cons (cons (nth 0 e) e) activeMap))
+                (setq u (nth 1 e) v (nth 2 e)
+                      he (* (nth 0 e) 2))
+                (setq outMap
+                  (if (assoc u outMap)
+                    (subst (cons u (cons (cons he (nth 6 e)) (cdr (assoc u outMap)))) (assoc u outMap) outMap)
+                    (cons (cons u (list (cons he (nth 6 e)))) outMap)))
+                (setq outMap
+                  (if (assoc v outMap)
+                    (subst (cons v (cons (cons (1+ he) (nth 7 e)) (cdr (assoc v outMap)))) (assoc v outMap) outMap)
+                    (cons (cons v (list (cons (1+ he) (nth 7 e)))) outMap)))
+              )
+              ;; 按出边角逆时针升序排序
+              (setq outMap
+                (mapcar
+                  '(lambda (entry)
+                     (cons (car entry)
+                           (mapcar 'car (vl-sort (cdr entry) '(lambda (x y) (< (cdr x) (cdr y))))))
+                   )
+                  outMap
+                )
+              )
+
+              ;; 5. 遍历所有半边，提取极小有界闭合面
+              (setq visited '() maxStep (+ (* (length edges) 2) 4))
+              (foreach e edges
+                (foreach dir '(0 1)
+                  (setq startHe (+ (* (nth 0 e) 2) dir))
+                  (if (not (member startHe visited))
+                    (progn
+                      (setq cur startHe cycle '() closed nil step 0)
+                      (while (and (< step maxStep) (not closed))
+                        (if (member cur visited)
+                          (setq closed (= cur startHe) step maxStep)
+                          (progn
+                            (setq visited (cons cur visited)
+                                  cycle   (cons cur cycle)
+                                  eData   (cdr (assoc (/ cur 2) activeMap))
+                                  targetV (if (= (rem cur 2) 0) (nth 2 eData) (nth 1 eData))
+                                  oList   (cdr (assoc targetV outMap))
+                                  tIdx    (vl-position (if (= (rem cur 2) 0) (1+ cur) (1- cur)) oList))
+                            (if (and oList tIdx)
+                              (progn
+                                (setq nIdx (rem (+ (1- tIdx) (length oList)) (length oList))
+                                      nextHe (nth nIdx oList))
+                                (if (= nextHe startHe)
+                                  (setq closed T)
+                                  (setq cur nextHe)
+                                )
+                              )
+                              (setq step maxStep)
+                            )
+                          )
+                        )
+                        (setq step (1+ step))
+                      )
+                      (if (and closed (>= (length cycle) 2))
+                        (progn
+                          (setq cycle (reverse cycle) sArea 0.0 visitCnt '())
+                          (foreach he cycle
+                            (setq eData (cdr (assoc (/ he 2) activeMap))
+                                  ePts  (if (= (rem he 2) 0) (nth 4 eData) (reverse (nth 4 eData))))
+                            (setq sArea (+ sArea (cbt:shoelace-chain ePts)))
+                            (setq visitCnt
+                              (if (assoc (/ he 2) visitCnt)
+                                (subst (cons (/ he 2) (1+ (cdr (assoc (/ he 2) visitCnt)))) (assoc (/ he 2) visitCnt) visitCnt)
+                                (cons (cons (/ he 2) 1) visitCnt)))
+                          )
+                          (if (> sArea 1e-6)
+                            (progn
+                              (setq layLens '() bCnt 0)
+                              (foreach cntItem visitCnt
+                                (if (= (cdr cntItem) 1)
+                                  (progn
+                                    (setq bCnt (1+ bCnt)
+                                          eData (cdr (assoc (car cntItem) activeMap)))
+                                    (setq layLens
+                                      (if (assoc (nth 3 eData) layLens)
+                                        (subst (cons (nth 3 eData) (+ (cdr (assoc (nth 3 eData) layLens)) (nth 5 eData)))
+                                               (assoc (nth 3 eData) layLens) layLens)
+                                        (cons (cons (nth 3 eData) (nth 5 eData)) layLens)))
+                                  )
+                                )
+                              )
+                              (if (>= bCnt 2)
+                                (progn
+                                  (setq bestLay "0" bestLen -1.0)
+                                  (foreach item layLens
+                                    (if (> (cdr item) bestLen)
+                                      (setq bestLen (cdr item) bestLay (car item))
+                                    )
+                                  )
+                                  (setq results (cons (list bestLay sArea) results))
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+              results
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+;;; 返回 (list totalCount totalLen closedCount totalArea layerList compositeClosedCount)
 ;;; layerList 每项格式: (list layerName objCnt len closedCnt area)
 (defun cbt:compute-stat (ss / i ent ed etype lay obj endParam len area hasLen hasArea
-                            totalCnt totalLen closedCnt totalArea layerMap entry)
-  (setq totalCnt 0 totalLen 0.0 closedCnt 0 totalArea 0.0 layerMap '() i 0)
+                            totalCnt totalLen closedCnt totalArea layerMap entry
+                            openCurves compLoops loopItem cLay cArea)
+  (setq totalCnt 0 totalLen 0.0 closedCnt 0 totalArea 0.0 layerMap '() openCurves '() i 0)
   (while (< i (sslength ss))
     (setq ent (ssname ss i)
           ed (entget ent)
@@ -1428,6 +1905,9 @@
               (setq area (abs area) hasArea T)
               (setq area 0.0)
             )
+          )
+          (if hasLen
+            (setq openCurves (cons (list ent etype lay) openCurves))
           )
         )
       )
@@ -1470,10 +1950,34 @@
     )
     (setq i (1+ i))
   )
+  ;; 识别多条开放线段/圆弧/多段线围合形成的闭合图形面积
+  (setq compLoops (cbt:extract-composite-areas (reverse openCurves)))
+  (foreach loopItem compLoops
+    (setq cLay (nth 0 loopItem) cArea (nth 1 loopItem))
+    (setq closedCnt (1+ closedCnt)
+          totalArea (+ totalArea cArea))
+    (setq entry (assoc cLay layerMap))
+    (if entry
+      (setq layerMap
+        (subst
+          (list cLay
+                (nth 1 entry)
+                (nth 2 entry)
+                (1+ (nth 3 entry))
+                (+ (nth 4 entry) cArea))
+          entry
+          layerMap
+        )
+      )
+      (setq layerMap
+        (cons (list cLay 0 0.0 1 cArea) layerMap)
+      )
+    )
+  )
   (setq layerMap
     (vl-sort layerMap '(lambda (a b) (> (nth 2 a) (nth 2 b))))
   )
-  (list totalCnt totalLen closedCnt totalArea layerMap)
+  (list totalCnt totalLen closedCnt totalArea layerMap (length compLoops))
 )
 
 (defun cbt:write-stat-to-dwg (ptUcs statData / fac lf af lu au dec h ptWcs rot lines textBody item)
@@ -1545,7 +2049,12 @@
             (princ
               (strcat "\n[BSTAT] 共 " (itoa (nth 0 statData)) " 个对象 | 总长度 = "
                       (cbt:format-fixed (* (nth 1 statData) lf) *cbt-stat-dec*) lu
-                      " | 闭合 " (itoa (nth 2 statData)) " 个，总面积 = "
+                      " | 闭合 " (itoa (nth 2 statData)) " 个"
+                      (if (> (nth 5 statData) 0)
+                        (strcat "（含多线段围合 " (itoa (nth 5 statData)) " 个）")
+                        ""
+                      )
+                      "，总面积 = "
                       (cbt:format-fixed (* (nth 3 statData) af) *cbt-stat-dec*) au))
 
             (setq dclPath (cbt:ensure-dcl))
@@ -1569,7 +2078,12 @@
                         lfc (nth 0 f) afc (nth 1 f) luf (nth 2 f) auf (nth 3 f))
                   (set_tile "sum_cnt"
                     (strcat "共统计 " (itoa (nth 0 statData)) " 个对象（闭合图形 "
-                            (itoa (nth 2 statData)) " 个，涉及 " (itoa (length (nth 4 statData))) " 个图层）"))
+                            (itoa (nth 2 statData)) " 个"
+                            (if (> (nth 5 statData) 0)
+                              (strcat "[含多线段围合 " (itoa (nth 5 statData)) " 个]")
+                              ""
+                            )
+                            "，涉及 " (itoa (length (nth 4 statData))) " 个图层）"))
                   (set_tile "sum_len"
                     (strcat "线段总长度: " (cbt:format-fixed (* (nth 1 statData) lfc) d) luf))
                   (set_tile "sum_area"

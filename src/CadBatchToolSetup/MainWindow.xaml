@@ -1,7 +1,7 @@
 <Window x:Class="CadBatchToolSetup.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CadBatchTool 安装与卸载程序 v1.4.0"
+        Title="CadBatchTool 安装与卸载程序 v1.4.1"
         Width="600" Height="520"
         MinWidth="540" MinHeight="460"
         WindowStartupLocation="CenterScreen"
